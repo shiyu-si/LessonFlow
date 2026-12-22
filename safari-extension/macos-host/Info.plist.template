@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>zh_CN</string>
+  <key>CFBundleDisplayName</key>
+  <string>课序 · LessonFlow</string>
+  <key>CFBundleExecutable</key>
+  <string>$(EXECUTABLE_NAME)</string>
+  <key>CFBundleIconName</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>$(LF_HOST_BUNDLE_ID)</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>LessonFlow</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$(MARKETING_VERSION)</string>
+  <key>CFBundleVersion</key>
+  <string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.education</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright © 2026 LessonFlow contributors (MIT License)</string>
+  <key>LFExtensionBundleIdentifier</key>
+  <string>$(LF_EXTENSION_BUNDLE_ID)</string>
+  <key>LFKeychainService</key>
+  <string>$(LF_KEYCHAIN_SERVICE)</string>
+  <key>LFKeychainAccessGroup</key>
+  <string>$(AppIdentifierPrefix)$(LF_KEYCHAIN_GROUP_SUFFIX)</string>
+</dict>
+</plist>

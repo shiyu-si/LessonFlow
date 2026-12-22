@@ -1,0 +1,56 @@
+name: LessonFlow
+options:
+  bundleIdPrefix: local.lessonflow.macos
+  deploymentTarget:
+    macOS: "13.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: LessonFlow.xcconfig.template
+  Release: LessonFlow.xcconfig.template
+targets:
+  LessonFlow:
+    type: application
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: LessonFlowApp.swift
+      - path: KeyRevealController.swift
+      - path: KeychainStore.swift
+      - path: Assets.xcassets
+    settings:
+      base:
+        PRODUCT_NAME: LessonFlow
+        PRODUCT_BUNDLE_IDENTIFIER: $(LF_HOST_BUNDLE_ID)
+        INFOPLIST_FILE: $(LF_MACOS_HOST_DIR)/Info.plist.template
+        CODE_SIGN_ENTITLEMENTS: $(LF_MACOS_HOST_DIR)/LessonFlowHost.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        COMBINE_HIDPI_IMAGES: YES
+    dependencies:
+      - sdk: LocalAuthentication.framework
+      - sdk: Security.framework
+      - sdk: SafariServices.framework
+      - target: LessonFlowExtension
+        embed: true
+        codeSign: true
+
+  LessonFlowExtension:
+    type: app-extension
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: SafariWebExtensionHandler.swift
+      - path: KeychainStore.swift
+      - path: ../resources
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: LessonFlow Extension
+        PRODUCT_BUNDLE_IDENTIFIER: $(LF_EXTENSION_BUNDLE_ID)
+        INFOPLIST_FILE: $(LF_MACOS_HOST_DIR)/Extension-Info.plist.template
+        CODE_SIGN_ENTITLEMENTS: $(LF_MACOS_HOST_DIR)/LessonFlowExtension.entitlements
+        SKIP_INSTALL: YES
+        WRAPPER_EXTENSION: appex
+    dependencies:
+      - sdk: SafariServices.framework
+      - sdk: Security.framework

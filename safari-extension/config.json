@@ -1,0 +1,22 @@
+{
+  "appName": "LessonFlow",
+  "displayName": "课序 · LessonFlow",
+  "version": "1.0.1",
+  "buildNumber": "2",
+  "minimumMacOS": "13.0",
+  "hostBundleId": "local.lessonflow.macos.host",
+  "extensionBundleId": "local.lessonflow.macos.host.Extension",
+  "keychainService": "local.lessonflow.deepseek",
+  "keychainAccessGroupSuffix": "local.lessonflow.macos.shared",
+  "extensionPointIdentifier": "com.apple.Safari.web-extension",
+  "extensionPrincipalClass": "$(PRODUCT_MODULE_NAME).SafariWebExtensionHandler",
+  "allowedApiEndpoint": "https://api.deepseek.com/chat/completions",
+  "allowedBalanceEndpoint": "https://api.deepseek.com/user/balance",
+  "safariMatches": [
+    "https://*.chaoxing.com/mycourse/studentstudy*",
+    "https://*.chaoxing.com/mooc2-ans/mycourse/studentstudy*"
+  ],
+  "docFrameMatches": [
+    "https://pan-yz.chaoxing.com/screen/*"
+  ]
+}

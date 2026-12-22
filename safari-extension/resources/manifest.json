@@ -1,0 +1,57 @@
+{
+  "manifest_version": 3,
+  "name": "课序 · LessonFlow",
+  "version": "1.0.1",
+  "description": "按平台确认的顺序播放课程并协助处理章节练习（独立 Safari 扩展版）",
+  "icons": {
+    "16": "images/icon-16.png",
+    "32": "images/icon-32.png",
+    "48": "images/icon-48.png",
+    "64": "images/icon-64.png",
+    "96": "images/icon-96.png",
+    "128": "images/icon-128.png",
+    "256": "images/icon-256.png",
+    "512": "images/icon-512.png"
+  },
+  "permissions": ["storage", "nativeMessaging"],
+  "host_permissions": [
+    "https://*.chaoxing.com/mycourse/studentstudy*",
+    "https://*.chaoxing.com/mooc2-ans/mycourse/studentstudy*",
+    "https://pan-yz.chaoxing.com/screen/*",
+    "https://api.deepseek.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "课序 · LessonFlow",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "images/icon-16.png",
+      "32": "images/icon-32.png",
+      "48": "images/icon-48.png",
+      "64": "images/icon-64.png",
+      "128": "images/icon-128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.chaoxing.com/mycourse/studentstudy*",
+        "https://*.chaoxing.com/mooc2-ans/mycourse/studentstudy*"
+      ],
+      "js": ["gm-bridge.js", "content/lessonflow-core.js"],
+      "run_at": "document_end",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://pan-yz.chaoxing.com/screen/*"
+      ],
+      "js": ["doc-frame-bridge.js"],
+      "run_at": "document_end",
+      "all_frames": true
+    }
+  ]
+}

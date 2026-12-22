@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>课序 · LessonFlow</title>
+  <style>
+    body{margin:0;padding:14px;width:296px;font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#142f2c;background:#f8fbfa}
+    @media (prefers-color-scheme:dark){body{background:#1b2422;color:#e6f2ef}.warn{background:rgba(180,120,20,.18);border-color:rgba(220,160,60,.45)}}
+    h1{margin:0 0 6px;font-size:15px}
+    p{margin:6px 0;opacity:.88}
+    .box{padding:8px 10px;border-radius:10px;border:1px solid rgba(128,160,152,.35);margin:10px 0}
+    .warn{padding:7px 10px;border-radius:8px;border:1px solid #e6c67c;background:#fff8e6;font-size:12px;margin:8px 0}
+    button{width:100%;padding:7px 10px;border-radius:8px;border:0;background:#0f7661;color:#fff;font:inherit;cursor:pointer}
+    button:disabled{opacity:.6;cursor:wait}
+    button.danger{background:#b42334;margin-top:8px}
+    button.retry{background:#0f7661;margin-top:8px}
+    small{display:block;margin-top:8px;min-height:18px;opacity:.88}
+    small[data-state="partial"],small[data-state="error"]{color:#b42334}
+    @media (prefers-color-scheme:dark){small[data-state="partial"],small[data-state="error"]{color:#ff8a96}}
+  </style>
+</head>
+<body>
+  <h1>课序 · LessonFlow 1.0.1</h1>
+  <div class="box">
+    <p>打开学习通章节页后，右侧将自动显示折叠控制面板，可在「设置 → DeepSeek API 管理」中配置个人密钥。</p>
+    <p>本扩展仅在授权课程页激活，DeepSeek 密钥由当前 macOS 用户的系统钥匙串隔离保存（AI 费用由个人密钥对应账户承担）。</p>
+    <p>网页与本弹窗仅显示脱敏信息，不提供完整密钥查看或复制；如需短时查看完整密钥，请在课程页发起请求后于 macOS 宿主应用完成系统身份认证。</p>
+  </div>
+  <div class="warn">如曾安装 Userscripts 版课序，请先在 Safari 中停用旧脚本，避免双重运行。</div>
+  <button id="clearAll" class="danger">清除本用户全部设置与钥匙串密钥</button>
+  <button id="retryClear" class="retry" hidden>重试清除钥匙串</button>
+  <small id="msg" role="status" aria-live="polite"></small>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

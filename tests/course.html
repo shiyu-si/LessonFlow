@@ -1,0 +1,148 @@
+<!doctype html><meta charset="utf-8" /><title>模拟课程</title>
+<input type="hidden" id="courseId" value="c1" />
+<div id="coursetree" data-complete="true">
+  <button data-chapter-id="a" class="posCatalog_select posCatalog_active">
+    第一节
+  </button>
+  <button data-chapter-id="b" class="posCatalog_select">第二节</button>
+</div>
+<article></article>
+<script>
+  const params = new URLSearchParams(location.search);
+  const trace = [],
+    calls = [];
+  const record = (x) => trace.push(x);
+  const area = document.querySelector("article");
+  const job = (id) =>
+    '<div class="ans-job" id="' +
+    id +
+    '"><video width=200 height=100></video></div>';
+  function bind(v) {
+    const id = v.parentElement.id;
+    let paused = true,
+      ended = false;
+    Object.defineProperties(v, {
+      paused: { get: () => paused },
+      ended: { get: () => ended },
+      duration: {
+        value: params.has("unknown") ? NaN : params.has("long") ? 2700 : 10,
+      },
+      readyState: { value: 4 },
+    });
+    v.pause = () => {
+      paused = true;
+    };
+    v.play = async () => {
+      record(id);
+      if (params.has("deny") && trace.length === 1) throw Error();
+      paused = false;
+      if (params.has("hold")) return;
+      setTimeout(() => {
+        if (paused) return;
+        ended = true;
+        v.dispatchEvent(new Event("ended"));
+        v.dispatchEvent(new Event("ended"));
+        if (params.has("replace")) {
+          const frame = v.ownerDocument.defaultView.frameElement;
+          if (frame) {
+            const f = document.createElement("iframe");
+            frame.replaceWith(f);
+            f.contentDocument.body.append(v.cloneNode());
+          } else v.replaceWith(v.cloneNode());
+        }
+        setTimeout(
+          () => {
+            record("done" + id);
+            document.getElementById(id).classList.add("ans-job-finished");
+          },
+          Number(params.get("delay") || 340),
+        );
+      }, 60);
+    };
+  }
+  function question(i, type, opts) {
+    return (
+      '<div class="' +
+      (i === 1 ? "TiMu" : "questionLi") +
+      '"><h3 class="Zy_TItle">【' +
+      type +
+      "题】样题" +
+      i +
+      "</h3>" +
+      opts
+        .map(
+          (t) =>
+            "<label><input name=q" +
+            i +
+            " type=" +
+            (i === 2 ? "checkbox" : "radio") +
+            ">" +
+            t +
+            "</label>",
+        )
+        .join("") +
+      "</div>"
+    );
+  }
+  area.innerHTML =
+    (params.has("quiz") ? "" : job("v1") + job("v2")) +
+    "<div class=ans-job id=practice><div class=chapter-practice data-total=3>" +
+    question(1, "单选", ["3", "4"]) +
+    question(2, "多选", ["6", "5", "8"]) +
+    question(3, "判断", ["错误", "正确"]) +
+    "<button type=submit>提交</button></div></div>";
+  area.querySelector("button").onclick = () => {
+    record("submit");
+    sessionStorage.clicks = Number(sessionStorage.clicks || 0) + 1;
+    if (!params.has("pending"))
+      setTimeout(
+        () =>
+          document.querySelector("#practice").classList.add("ans-job-finished"),
+        280,
+      );
+  };
+  area.querySelectorAll("video").forEach(bind);
+  document.querySelector("[data-chapter-id=b]").onclick = (e) => {
+    record("next");
+    document
+      .querySelector(".posCatalog_active")
+      .classList.remove("posCatalog_active");
+    e.currentTarget.classList.add("posCatalog_active");
+    area.innerHTML = job("v3");
+    bind(area.querySelector("video"));
+  };
+  window.GM = {
+    xmlHttpRequest(o) {
+      const q = JSON.parse(JSON.parse(o.data).messages[1].content);
+      calls.push(q);
+      const a = {
+        id: q.id,
+        selected: q.id === "q2" ? ["o3", "o1"] : ["o2"],
+        uncertain: false,
+        ...window.answer,
+      };
+      const r = {
+        status: window.code ?? 200,
+        responseText: window.empty
+          ? ""
+          : JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: { content: JSON.stringify(a) },
+                },
+              ],
+            }),
+      };
+      setTimeout(
+        () => (window.timeout ? o.ontimeout() : o.onload(r)),
+        window.delay || 10,
+      );
+      return {
+        abort() {
+          record("abort");
+        },
+      };
+    },
+  };
+</script>
