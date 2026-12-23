@@ -1,1 +1,1 @@
-f74d93c6d54fc35c4f1847566fe1d8fe30d48d9c4ded1d6123d4728d8ba48331  LessonFlow-v1.0.7.user.js
+1dd1f5c26c150d57469a8b09febed0bf08d105f22c1be890a3e722b7c4ce9839  LessonFlow-v1.0.8.user.js

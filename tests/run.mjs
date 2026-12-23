@@ -8783,6 +8783,116 @@ try {
     assert.deepEqual(blk6Res.submitted, ["<p>线性</p>", "<p>时变</p>", "<p>非因果</p>"]);
     assert.deepEqual(blk6Res.previews, ["线性", "时变", "非因果"], "collapsed .InpDIV preview must mirror UEditor content via contentChange");
   });
+
+  await test("QuizSkip: 1. ignore off-page submit lock and skip failed/unsubmittable quizzes directly", async () => {
+    // 1a. Stale submit lock from another chapter must NOT block current chapter tab switch, cancel button, or advance
+    await open("delay=40");
+    await ev(() => {
+      sessionStorage.setItem(
+        "lessonflow.pending",
+        JSON.stringify(["c1", "other-chapter", "work-old"]),
+      );
+      area.innerHTML =
+        '<div class="chapter-tabs">' +
+        '<button role="tab" aria-selected="true" aria-controls="t1">无任务页</button>' +
+        '<button role="tab" aria-selected="false" aria-controls="t2">视频页</button>' +
+        '</div>' +
+        '<div id="t1"><p>纯阅读提示</p></div>' +
+        '<div id="t2" hidden>' + job("vOffLock") + "</div>";
+      const btns = [...document.querySelectorAll('[role="tab"]')];
+      btns.forEach((b) =>
+        b.addEventListener("click", () => {
+          btns.forEach((x) => {
+            x.setAttribute("aria-selected", String(x === b));
+            document.getElementById(x.getAttribute("aria-controls")).hidden = x !== b;
+          });
+        }),
+      );
+      bind(area.querySelector("video"));
+    });
+    await inject();
+    assert.equal(await p.locator("#cancelled").isHidden(), true, "off-page lock must not show cancel-unlock button");
+    await click("go");
+    await wait("完成 ·", 10000);
+    assert.deepEqual(await ev(() => trace), ["vOffLock", "donevOffLock", "next", "v3", "donev3"]);
+
+    // 1b. After auto-submit, platform responds with "未达到及格线，请重做" -> clears lock & skips directly to next chapter
+    await open("quiz&pending");
+    await ev(() => {
+      const btn = area.querySelector("button[type=submit]");
+      btn.onclick = (e) => {
+        e.preventDefault();
+        record("submit-failed");
+        setTimeout(() => {
+          area
+            .querySelector(".chapter-practice")
+            .insertAdjacentHTML(
+              "beforebegin",
+              '<div class="work-fail-tip">章节测验未达到及格线，请重做</div>',
+            );
+        }, 120);
+      };
+    });
+    await start("auto");
+    await wait("完成 ·", 10000);
+    assert.equal(await ev(() => sessionStorage.getItem("lessonflow.pending")), null, "failed quiz skip must clear its submit lock");
+    assert.deepEqual(await ev(() => trace), ["submit-failed", "next", "v3", "donev3"]);
+
+    // 1c. Quiz already showing "未达到及格线，请重做" skips immediately with 0 API calls
+    await open("quiz");
+    await ev(() => {
+      area
+        .querySelector(".chapter-practice")
+        .insertAdjacentHTML(
+          "beforebegin",
+          '<div class="work-fail-tip">未达到及格线，请重做</div>',
+        );
+    });
+    await start("auto");
+    await wait("完成 ·", 10000);
+    assert.equal(await ev(() => calls.length), 0, "already-failed quiz must skip without calling API");
+    assert.deepEqual(await ev(() => trace), ["next", "v3", "donev3"]);
+
+    // 1d. Unsubmittable quiz (disabled submit button in auto mode) skips directly with 0 API calls
+    await open("quiz");
+    await ev(() => {
+      area.querySelector("button[type=submit]").disabled = true;
+    });
+    await start("auto");
+    await wait("完成 ·", 10000);
+    assert.equal(await ev(() => calls.length), 0, "unsubmittable quiz must skip without calling API");
+    assert.deepEqual(await ev(() => trace), ["next", "v3", "donev3"]);
+
+    // 1e. Real Chaoxing top #workpop "未达到及格线，请重做" modal after submit -> clicks #popok ("确定"), clears lock, jumps directly to next chapter
+    await open("quiz&pending");
+    await ev(() => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<div id="workpop" style="display:none"><div class="popDiv wid440 Marking">' +
+          '<div class="popHead" id="workpopFocus" role="alertdialog"><p>提示</p></div>' +
+          '<p class="popWord" id="popcontent">未达到及格线，请重做</p>' +
+          '<div class="popBottom">' +
+          '<a href="javascript:;" id="popok" role="button" aria-label="确定">确定</a>' +
+          '<a href="javascript:;" id="popno" role="button" aria-label="取消">取消</a>' +
+          "</div></div></div>",
+      );
+      document.getElementById("popok").onclick = () => {
+        record("popok");
+        document.getElementById("workpop").style.display = "none";
+      };
+      area.querySelector("button[type=submit]").onclick = (e) => {
+        e.preventDefault();
+        record("submit-pop");
+        setTimeout(() => {
+          document.getElementById("workpop").style.display = "block";
+        }, 120);
+      };
+    });
+    await start("auto");
+    await wait("完成 ·", 10000);
+    assert.equal(await ev(() => sessionStorage.getItem("lessonflow.pending")), null, "workpop fail dialog must clear submit lock");
+    assert.deepEqual(await ev(() => trace), ["submit-pop", "popok", "next", "v3", "donev3"]);
+  });
 } finally {
   await browser.close();
 }

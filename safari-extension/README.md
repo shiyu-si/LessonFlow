@@ -26,7 +26,7 @@
 | **Host App Bundle ID** | `local.lessonflow.macos.host` | macOS 宿主应用与 `background.js` 调用 `sendNativeMessage` 的 `NATIVE_APP_ID` |
 | **Extension Bundle ID** | `local.lessonflow.macos.host.Extension` | 嵌入宿主的 Safari Web Extension（`.appex`），宿主通过 `Info.plist` 的 `LFExtensionBundleIdentifier` 查询其启用状态并打开 Safari 扩展设置 |
 | **扩展点与主类** | `com.apple.Safari.web-extension` / `$(PRODUCT_MODULE_NAME).SafariWebExtensionHandler` | 定义于 `macos-host/Extension-Info.plist.template` |
-| **最低系统版本 / 版本号 / Swift** | macOS `13.0` / `1.0.7`（Build `8`） / `SWIFT_VERSION = 5` | 同步于 `config.json`、`manifest.json`、`popup.html`、`project.yml`、`LessonFlow.xcconfig.template`，且已通过 `swiftc -swift-version 5 -typecheck` 校验 |
+| **最低系统版本 / 版本号 / Swift** | macOS `13.0` / `1.0.8`（Build `9`） / `SWIFT_VERSION = 5` | 同步于 `config.json`、`manifest.json`、`popup.html`、`project.yml`、`LessonFlow.xcconfig.template`，且已通过 `swiftc -swift-version 5 -typecheck` 校验 |
 | **Keychain Service** | `local.lessonflow.deepseek` | 写入两端 `Info.plist` 的 `LFKeychainService` |
 | **共享钥匙串访问组** | `$(AppIdentifierPrefix)local.lessonflow.macos.shared` | 双份 `.entitlements`（`LessonFlowHost.entitlements` / `LessonFlowExtension.entitlements`）与两端 `Info.plist` 声明一致，确保签名后宿主与扩展访问同一共享钥匙串组 |
 | **Data Protection Keychain** | `kSecUseDataProtectionKeychain: true` + `kSecAttrAccessGroup` | macOS 上仅在同时开启 Data Protection Keychain 时 `kSecAttrAccessGroup` 生效；`KeychainStore.swift` 优先 `SecItemUpdate`，更新失败绝不删除旧值 |
@@ -78,7 +78,7 @@
 
 #### 回退到 Userscripts 版
 1. 按上述步骤停用并退出独立扩展 `LessonFlow.app`。
-2. 重新启用 Userscripts 扩展中的 `LessonFlow.user.js`（或 `dist/LessonFlow-v1.0.7.user.js`）。
+2. 重新启用 Userscripts 扩展中的 `LessonFlow.user.js`（或 `dist/LessonFlow-v1.0.8.user.js`）。
 3. 刷新学习通课程页，原 Userscripts 扩展存储中的偏好与设置即可继续使用（如先前未在 Userscripts 中主动删除）。
 
 ---
@@ -142,8 +142,8 @@ NOTARY_PROFILE="<keychain-notary-profile>" \
 
 产物统一输出至 `build/release/`（位于 `.gitignore` 内，不提交进 Git）：
 - Debug 应用：`build/release/debug/LessonFlow.app`
-- Release 归档与提取应用：`build/release/LessonFlow-v1.0.7.xcarchive`、`build/release/LessonFlow.app`
-- 最终分发压缩包与镜像：`build/release/LessonFlow-macOS-v1.0.7.zip`、`build/release/LessonFlow-macOS-v1.0.7.dmg`
+- Release 归档与提取应用：`build/release/LessonFlow-v1.0.8.xcarchive`、`build/release/LessonFlow.app`
+- 最终分发压缩包与镜像：`build/release/LessonFlow-macOS-v1.0.8.zip`、`build/release/LessonFlow-macOS-v1.0.8.dmg`
 - 校验清单：`build/release/SHA256SUMS.txt`（在 `--mode notarize` 中基于公证装订后的最终 ZIP/DMG 重新计算）
 
 参考文档：

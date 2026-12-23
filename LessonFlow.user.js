@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         课序 · LessonFlow
 // @namespace    lessonflow.local
-// @version      1.0.7
+// @version      1.0.8
 // @description  按平台确认的顺序播放课程并协助处理章节练习
 // @match        https://*.chaoxing.com/mycourse/studentstudy*
 // @match        https://*.chaoxing.com/mooc2-ans/mycourse/studentstudy*
@@ -1227,7 +1227,7 @@ pre{
   main{padding:8px 10px 10px}
   button{padding:5px 8px;font-size:12.5px}
 }
-</style><section role="region" aria-label="课序 LessonFlow 控制面板" data-open="false"><header title="按住标题栏可拖动面板"><div class="brand"><b>课序</b><span class="ver">1.0.7</span></div><small id="state" data-tone="idle">待机</small><button id="pause" hidden aria-label="暂停当前运行">暂停</button><button id="fold" aria-expanded="false">展开</button></header>
+</style><section role="region" aria-label="课序 LessonFlow 控制面板" data-open="false"><header title="按住标题栏可拖动面板"><div class="brand"><b>课序</b><span class="ver">1.0.8</span></div><small id="state" data-tone="idle">待机</small><button id="pause" hidden aria-label="暂停当前运行">暂停</button><button id="fold" aria-expanded="false">展开</button></header>
 <main hidden><b id="title">LessonFlow</b><div class="scopes"><span class="chip" id="pageScope">当前页：未扫描</span><span class="chip" id="chapterScope">整节：待检测</span></div><div id="currentTaskLine"></div><div id="notifyBanner" hidden role="status"></div><div class="media-card"><progress hidden></progress><div id="time"></div><small id="rateInfo"></small><small id="speedHint"></small><div class="btn-row"><button id="picture" hidden>画中画</button></div><small id="pictureHint"></small></div><div id="note" aria-live="polite" data-tone="info">点击开始，按顺序处理当前课程</div>
 <nav><button id="go">开始</button><button id="stop">停止</button><button id="diag">页面诊断</button></nav><button id="cancelled" hidden>已取消弹窗，解除本卷提交锁</button><div id="diagMeta"></div><pre id="info"></pre><div class="diag-actions"><button id="repeatFill" hidden>用原文测试简答题回填，不提交</button><button id="export" hidden>导出诊断</button></div>
 <details><summary>设置</summary>
@@ -1515,9 +1515,155 @@ pre{
       }
     }
   }
+  const pendingSlot = "lessonflow.pending";
+  const FAILED_QUIZ_RE =
+    /未达到及格线|未达到通过标准|不及格[，,。！!]?\s*请重做|未及格[，,。！!]?\s*请重做|未通过[，,。！!]?\s*请重做|成绩未达标|未达到合格/;
+  const UNSUBMITTABLE_QUIZ_RE =
+    /提交次数已达上限|已超过截止时间|作答已截止|已截止[，,。！!]?\s*无法提交|无法提交|禁止提交|提交失败|暂不支持提交/;
+  const DIALOG_FORBIDDEN_RE = /验证码|安全验证|人脸|登录|考试|确认提交/;
+  function findFailedQuizDialog(docs) {
+    const docList = Array.isArray(docs) && docs.length ? docs : [document];
+    for (const d of docList) {
+      for (const [wrapSel, contentSel, okSel] of [
+        ["#workpop", "#popcontent", "#popok"],
+        ["#worktoast", "#toastcontent", "#toastok"],
+        ["#hintPop", "#hintCon", "#hintOk"],
+      ]) {
+        const wrap = d.querySelector(wrapSel);
+        if (!wrap || !visible(wrap)) continue;
+        const content = wrap.querySelector(contentSel);
+        const ok = wrap.querySelector(okSel);
+        const txt = ((content || wrap).textContent || "").trim();
+        if (!txt || DIALOG_FORBIDDEN_RE.test(txt) || !ok || !available(ok))
+          continue;
+        if (FAILED_QUIZ_RE.test(txt))
+          return {
+            ok,
+            box: wrap,
+            reason: "测验未达到及格线，已点确定并跳至下一节",
+          };
+        if (UNSUBMITTABLE_QUIZ_RE.test(txt))
+          return {
+            ok,
+            box: wrap,
+            reason: "测验无法提交，已点确定并跳至下一节",
+          };
+      }
+      for (const box of all(
+        d,
+        ".popDiv,[role=dialog],[role=alertdialog],.layui-layer",
+      ).filter(visible)) {
+        if (box.closest(S.block)) continue;
+        const txt = (box.innerText || box.textContent || "").trim();
+        if (!txt || txt.length > 260 || DIALOG_FORBIDDEN_RE.test(txt)) continue;
+        const matchedReason = FAILED_QUIZ_RE.test(txt)
+          ? "测验未达到及格线，已点确定并跳至下一节"
+          : UNSUBMITTABLE_QUIZ_RE.test(txt)
+            ? "测验无法提交，已点确定并跳至下一节"
+            : "";
+        if (!matchedReason) continue;
+        const ok = one(
+          all(
+            box,
+            "a,button,input[type=button],input[type=submit],[role=button]",
+          ).filter(
+            (b) =>
+              available(b) &&
+              /^(确定|知道了)$/.test(
+                (
+                  b.innerText ||
+                  b.value ||
+                  b.getAttribute("aria-label") ||
+                  ""
+                ).trim(),
+              ),
+          ),
+        );
+        if (ok) return { ok, box, reason: matchedReason };
+      }
+    }
+    return null;
+  }
+  function parsePendingLock(raw = null) {
+    let val = raw;
+    if (val == null) {
+      try {
+        val = sessionStorage.getItem(pendingSlot);
+      } catch {
+        return null;
+      }
+    }
+    if (!val) return null;
+    try {
+      const parsed = JSON.parse(val);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 3 &&
+        parsed.every((x) => typeof x === "string")
+      ) {
+        return {
+          raw: val,
+          course: parsed[0],
+          chapter: parsed[1],
+          taskId: parsed[2],
+          scoped: true,
+        };
+      }
+    } catch {}
+    return { raw: val, course: "", chapter: "", taskId: "", scoped: false };
+  }
+  function isPendingOnPage(s, raw = null) {
+    const lock = parsePendingLock(raw);
+    if (!lock) return false;
+    if (!lock.scoped) return true;
+    if (!s) return true;
+    if (s.course && lock.course && lock.course !== s.course) return false;
+    if (s.chapter && lock.chapter && lock.chapter !== s.chapter) return false;
+    if (!s.problem) return s.tasks.some((t) => t.id === lock.taskId);
+    return true;
+  }
+  function detectQuizSkipReason(
+    paper,
+    { afterSubmit = false, autoMode = false } = {},
+  ) {
+    if (!paper) return "";
+    const roots = [];
+    const body = paper.ownerDocument?.body;
+    if (body) roots.push(body);
+    if (!body || !body.contains(paper)) roots.push(paper);
+    const seen = new Set();
+    for (const root of roots) {
+      for (const el of all(root, "*")) {
+        if (seen.has(el) || el.children.length > 0) continue;
+        seen.add(el);
+        if (
+          el.closest(S.block) ||
+          el.closest("script,style,noscript,textarea,input,[contenteditable=true],button")
+        )
+          continue;
+        if (!visible(el)) continue;
+        const txt = (el.textContent || "").trim();
+        if (!txt || txt.length > 120) continue;
+        if (FAILED_QUIZ_RE.test(txt)) return "测验未达到及格线，已跳过";
+        if (UNSUBMITTABLE_QUIZ_RE.test(txt)) return "测验无法提交，已跳过";
+      }
+    }
+    if (!afterSubmit && autoMode) {
+      const submitBtn = one(all(paper, S.submit).filter(available));
+      if (
+        !submitBtn ||
+        !/^(提交|提交作业|提交答案)$/.test(
+          (submitBtn.innerText || submitBtn.value || "").trim(),
+        )
+      ) {
+        return "测验无法提交，已跳过";
+      }
+    }
+    return "";
+  }
   function collectUnresolved(s, r, reason = "") {
     const items = [];
-    if (sessionStorage.getItem(pendingSlot))
+    if (isPendingOnPage(s))
       items.push("存在待确认提交，请核对平台记录");
     if (s?.tasks) {
       s.tasks.forEach((t, idx) => {
@@ -1868,8 +2014,15 @@ pre{
     requests = 0,
     quizCache = null;
   const deferredDocs = new Map();
+  const skippedQuizzes = new Map();
   const docTrackers = new Map();
   let deferredScopeKey = "";
+  function activeSkipIds() {
+    if (!skippedQuizzes.size) return deferredDocs;
+    const merged = new Set(deferredDocs.keys());
+    for (const id of skippedQuizzes.keys()) merged.add(id);
+    return merged;
+  }
   function docTrackerKey(s, task) {
     return JSON.stringify([
       s.course || "",
@@ -1880,6 +2033,7 @@ pre{
   }
   function clearDocState() {
     deferredDocs.clear();
+    skippedQuizzes.clear();
     docTrackers.clear();
     deferredScopeKey = "";
     releaseRemoteDocFrames();
@@ -1888,6 +2042,7 @@ pre{
     const scopeKey = `${s.course || ""}|${s.chapter || ""}`;
     if (deferredScopeKey && deferredScopeKey !== scopeKey) {
       deferredDocs.clear();
+      skippedQuizzes.clear();
       docTrackers.clear();
       releaseRemoteDocFrames();
     }
@@ -2359,16 +2514,21 @@ pre{
           run.stats.savedSeconds = savedSeconds;
         checkpoint("paused");
       }
-      $("cancelled").hidden = !sessionStorage.getItem(pendingSlot);
     } catch {
       msg = "无法使用标签页存储，已暂停";
     }
+    let snap = null;
     try {
-      const snap = scan();
+      snap = scan();
       if (run) renderSummary("已暂停", snap, run, msg);
       updateScopeAndDiag(snap, null);
     } catch {
       recordEvent("暂停时页面快照更新失败，保留原暂停原因");
+    }
+    try {
+      $("cancelled").hidden = !isPendingOnPage(snap);
+    } catch {
+      $("cancelled").hidden = true;
     }
     setStateBadge(
       "已暂停",
@@ -4667,12 +4827,19 @@ pre{
   }
   updateNotifyUI();
   $("pause").onclick = () => pause("已暂停，点击继续重新检查当前任务", true);
-  $("stop").onclick = () =>
+  $("stop").onclick = () => {
+    let pagePending = false;
+    try {
+      pagePending = isPendingOnPage(scan());
+    } catch {
+      pagePending = Boolean(sessionStorage.getItem(pendingSlot));
+    }
     finish(
-      sessionStorage.getItem("lessonflow.pending")
+      pagePending
         ? "已停止，提交无法撤回，请查看平台记录"
         : "已停止",
     );
+  };
   const check = (signal) => signal.throwIfAborted();
   function sleep(ms, signal) {
     check(signal);
@@ -9564,8 +9731,9 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
     if (controller) return status("请先暂停课程");
     const c = (controller = new AbortController());
     try {
-      const paper = editPaper(scan());
-      if (!paper || sessionStorage.getItem(pendingSlot))
+      const snap = scan();
+      const paper = editPaper(snap);
+      if (!paper || isPendingOnPage(snap))
         fail("请先确认测验处于可修改状态");
       const rows = extract(paper),
         texts = selections(rows);
@@ -9623,7 +9791,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       s.course !== run.course ||
       s.chapter !== run.chapter ||
       (s.tabs && run.tab != null && s.tabs.index !== run.tab) ||
-      nextTask(s, false, deferredDocs)?.el !== task.el
+      nextTask(s, false, activeSkipIds())?.el !== task.el
     )
       fail("当前页面或任务已变化，请重新确认");
   }
@@ -9819,7 +9987,6 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       if (controller === c) cancel();
     }
   };
-  const pendingSlot = "lessonflow.pending";
   const token = (t) => JSON.stringify([run.course, run.chapter, t.id]);
   // Applying a review never re-queries the model or inherits auto-submit.
   $("applyReview").onclick = async () => {
@@ -9864,7 +10031,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         !s.course ||
         !s.chapter ||
         task.id.startsWith("index-") ||
-        sessionStorage.getItem(pendingSlot)
+        isPendingOnPage(s)
       )
         fail("无法绑定唯一待答测验");
       const rows = extract(task.paper),
@@ -9902,7 +10069,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
   $("cancelled").onclick = () => {
     const s = scan();
     refreshDeferredDocs(s);
-    const t = nextTask(s, false, deferredDocs);
+    const t = nextTask(s, false, activeSkipIds());
     if (
       controller ||
       s.problem ||
@@ -9980,7 +10147,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         !run ||
         s2.course !== run.course ||
         s2.chapter !== run.chapter ||
-        nextTask(s2, false, deferredDocs)?.el !== t.el ||
+        nextTask(s2, false, activeSkipIds())?.el !== t.el ||
         sessionStorage.getItem(pendingSlot) !== token(t) ||
         !dialog.ok.isConnected ||
         !available(dialog.ok) ||
@@ -10067,7 +10234,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
 
     if (t.id.startsWith("index-") && mode === "auto")
       fail("缺少稳定任务标识，请手动提交");
-    if (sessionStorage.getItem(pendingSlot))
+    if (isPendingOnPage(scan()))
       fail("有未确认的提交记录，请先核对");
     const rows = snapshot?.original || extract(paper),
       before = selections(rows),
@@ -10535,14 +10702,16 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       check(quizSignal);
       verify(answers);
       const button = one(all(paper, S.submit).filter(available));
+      if (isPendingOnPage(scan()))
+        fail("提交入口或记录待核实，请人工检查");
       if (
         !button ||
         !/^(提交|提交作业|提交答案)$/.test(
           (button.innerText || button.value || "").trim(),
-        ) ||
-        sessionStorage.getItem(pendingSlot)
-      )
-        fail("提交入口或记录待核实，请人工检查");
+        )
+      ) {
+        return { skipped: true, reason: "测验无法提交，已跳过" };
+      }
       sessionStorage.setItem(pendingSlot, token(t));
       checkpoint("submitted", { submitStage: "initiated" });
       button.click();
@@ -11828,7 +11997,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         s.chapter === (run.target || run.chapter) && s.current && !s.end &&
         !s.tabs?.invalid && s.target && s.target !== s.chapter &&
         available(s.next) && !s.next.closest(".locked,.disabled,[aria-disabled=true],[inert]") &&
-        !sessionStorage.getItem(pendingSlot) && navigator.onLine !== false &&
+        !isPendingOnPage(s) && navigator.onLine !== false &&
         !s.media.some(m => !m.paused && !m.ended) &&
         !s.tasks.some(t => t.locked) &&
         !run.stats?.deferred?.some(item => item.id === s.target);
@@ -12054,6 +12223,75 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         tabSince = 0;
         waiting = now;
       }
+      const failedDialog =
+        !run.target &&
+        (isPendingOnPage(s) ||
+          $("mode").value === "auto" ||
+          $("mode").value === "course")
+          ? findFailedQuizDialog(s.result)
+          : null;
+      if (failedDialog) {
+        failedDialog.ok.click();
+        if (isPendingOnPage(s)) {
+          sessionStorage.removeItem(pendingSlot);
+          $("cancelled").hidden = true;
+        }
+        const st = ensureStats(run, s);
+        st.deferred ||= [];
+        if (s.chapter && !st.deferred.some((item) => item.id === s.chapter)) {
+          st.deferred.push({
+            id: s.chapter,
+            number: s.chapterIndex + 1,
+            reason: failedDialog.reason,
+          });
+        }
+        if (s.chapter) {
+          st.confirmedChapters = st.confirmedChapters.filter(
+            (id) => id !== s.chapter,
+          );
+        }
+        detach();
+        clearDocState();
+        quizCache = null;
+        clearAnswers();
+        recordEvent(failedDialog.reason);
+        if (
+          $("advance").checked &&
+          !s.end &&
+          s.target &&
+          s.target !== s.chapter &&
+          available(s.next) &&
+          !s.next.closest(".locked,.disabled,[aria-disabled=true],[inert]")
+        ) {
+          checkpoint("navigation", {
+            chapter: s.chapter,
+            target: s.target,
+            navTime: Date.now(),
+            previous: s.tasks.map((task) => task.id),
+            task: null,
+            toTab: null,
+          });
+          status("第 " + (s.chapterIndex + 1) + " 节" + failedDialog.reason);
+          last = null;
+          quizStarted = false;
+          s.next.click();
+          await sleep(250, signal);
+          continue;
+        }
+        if (s.end) {
+          return finish(
+            "完成 · 已到达目录末尾，本节测验未通过（" +
+              failedDialog.reason +
+              "），未计为全课完成",
+            "到达目录末尾 · 存在已跳过测验",
+            s,
+          );
+        }
+        fail(
+          failedDialog.reason +
+            ($("advance").checked ? "，无法进入下一节" : "，自动切换章节已关闭"),
+        );
+      }
       if (s.problem) {
         unstableSince ||= now;
         const loadingPDF = s.problem === "框架不可访问或尚未加载" &&
@@ -12062,7 +12300,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
             f.matches("iframe.insertdoc-online-ppt,iframe.insertdoc-online-pdf"));
         const transient =
           (last?.media || (last?.isDocument && loadingPDF) ||
-            (last?.quiz && sessionStorage.getItem(pendingSlot))) &&
+            (last?.quiz && isPendingOnPage(s))) &&
           /框架不可访问|未识别到可确认的任务点|有未识别的必做任务/.test(
             s.problem,
           );
@@ -12219,7 +12457,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         !!s.tabs && (run.quizTabs || []).some((q) => q.tab !== s.tabs.index);
       const t = finishing
         ? currentVideo
-        : nextTask(s, mediaOnly, deferredDocs) ||
+        : nextTask(s, mediaOnly, activeSkipIds()) ||
           (!mediaOnly && !hasPendingQuizTab
             ? s.tasks.find((job) => !job.done && deferredDocs.has(job.id))
             : null);
@@ -12268,7 +12506,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
           }
         }
         const switchToTab = async (targetIdx, nextSeen, extra = {}) => {
-          if (sessionStorage.getItem(pendingSlot))
+          if (isPendingOnPage(s))
             fail("提交尚未确认，请先核对");
           if (!$("autoTabs").checked)
             fail("本页已完成，自动切换页签已关闭");
@@ -12329,6 +12567,66 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
             });
             continue;
           }
+        }
+        if (skippedQuizzes.size > 0) {
+          const skipSummary = [...new Set(skippedQuizzes.values())].join("；");
+          const st = ensureStats(run, s);
+          st.deferred ||= [];
+          if (!st.deferred.some((item) => item.id === s.chapter)) {
+            st.deferred.push({
+              id: s.chapter,
+              number: s.chapterIndex + 1,
+              reason: skipSummary,
+            });
+          }
+          st.confirmedChapters = st.confirmedChapters.filter(
+            (id) => id !== s.chapter,
+          );
+          if (
+            $("advance").checked &&
+            !s.end &&
+            s.target &&
+            s.target !== s.chapter &&
+            available(s.next) &&
+            !s.next.closest(".locked,.disabled,[aria-disabled=true],[inert]") &&
+            !isPendingOnPage(s)
+          ) {
+            detach();
+            clearDocState();
+            quizCache = null;
+            clearAnswers();
+            checkpoint("navigation", {
+              chapter: s.chapter,
+              target: s.target,
+              navTime: Date.now(),
+              previous: s.tasks.map((task) => task.id),
+              task: null,
+              toTab: null,
+            });
+            status(
+              "第 " +
+                (s.chapterIndex + 1) +
+                " 节已跳过（" +
+                skipSummary +
+                "），进入下一节",
+            );
+            s.next.click();
+            await sleep(250, signal);
+            continue;
+          }
+          if (s.end) {
+            return finish(
+              "完成 · 已到达目录末尾，本节存在已跳过测验（" +
+                skipSummary +
+                "），未计为全课完成",
+              "到达目录末尾 · 存在已跳过测验",
+              s,
+            );
+          }
+          fail(
+            skipSummary +
+              ($("advance").checked ? "，无法进入下一节" : "，自动切换章节已关闭"),
+          );
         }
         const remaining = s.current?.querySelector(
           "input.jobUnfinishCount",
@@ -12397,11 +12695,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
           await sleep(250, signal);
           continue;
         }
-        if (
-          pending &&
-          sessionStorage.getItem(pendingSlot) &&
-          JSON.parse(pending)[0] === run.course
-        )
+        if (isPendingOnPage(s))
           fail("存在未核实提交，请检查平台记录");
         addUnique(ensureStats(run, s).confirmedChapters, s.chapter);
         progress(null, s);
@@ -12854,6 +13148,31 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
             fail(step.reason);
           }
         } else if (pending === token(t)) {
+          const skipAfter = detectQuizSkipReason(t.paper, {
+            afterSubmit: true,
+            autoMode: false,
+          });
+          if (skipAfter) {
+            sessionStorage.removeItem(pendingSlot);
+            $("cancelled").hidden = true;
+            skippedQuizzes.set(t.id, skipAfter);
+            if (s.tabs && Array.isArray(run.quizTabs)) {
+              const otherQuizOnTab = s.tasks.some(
+                (job) => !job.done && job.quiz && !skippedQuizzes.has(job.id),
+              );
+              if (!otherQuizOnTab)
+                run.quizTabs = run.quizTabs.filter((q) => q.tab !== s.tabs.index);
+            }
+            quizCache = null;
+            clearAnswers();
+            recordEvent(skipAfter);
+            status(skipAfter);
+            last = null;
+            quizStarted = false;
+            waiting = now;
+            await sleep(150, signal);
+            continue;
+          }
           if (!quizStarted || now - run.updated > 30000)
             fail("提交待确认，请查看平台记录，禁止重复提交");
           const hasTrustworthyReceipt = (paper) => {
@@ -12891,8 +13210,58 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
             status("平台已收卷（3/4 · 待批阅不等于答对），等待任务点完成标志");
           }
         } else if (!quizStarted) {
+          const autoSubmitMode =
+            $("mode").value === "auto" || $("mode").value === "course";
+          const skipBefore = autoSubmitMode
+            ? detectQuizSkipReason(t.paper, {
+                afterSubmit: false,
+                autoMode: true,
+              })
+            : "";
+          if (skipBefore) {
+            if (pending === token(t)) {
+              sessionStorage.removeItem(pendingSlot);
+              $("cancelled").hidden = true;
+            }
+            skippedQuizzes.set(t.id, skipBefore);
+            if (s.tabs && Array.isArray(run.quizTabs)) {
+              const otherQuizOnTab = s.tasks.some(
+                (job) => !job.done && job.quiz && !skippedQuizzes.has(job.id),
+              );
+              if (!otherQuizOnTab)
+                run.quizTabs = run.quizTabs.filter((q) => q.tab !== s.tabs.index);
+            }
+            quizCache = null;
+            clearAnswers();
+            recordEvent(skipBefore);
+            status(skipBefore);
+            last = null;
+            quizStarted = false;
+            waiting = now;
+            await sleep(150, signal);
+            continue;
+          }
           quizStarted = true;
-          await quiz(t, signal);
+          const qRes = await quiz(t, signal);
+          if (qRes?.skipped) {
+            skippedQuizzes.set(t.id, qRes.reason || "测验无法提交，已跳过");
+            if (s.tabs && Array.isArray(run.quizTabs)) {
+              const otherQuizOnTab = s.tasks.some(
+                (job) => !job.done && job.quiz && !skippedQuizzes.has(job.id),
+              );
+              if (!otherQuizOnTab)
+                run.quizTabs = run.quizTabs.filter((q) => q.tab !== s.tabs.index);
+            }
+            quizCache = null;
+            clearAnswers();
+            recordEvent(qRes.reason || "测验无法提交，已跳过");
+            status(qRes.reason || "测验无法提交，已跳过");
+            last = null;
+            quizStarted = false;
+            waiting = now;
+            await sleep(150, signal);
+            continue;
+          }
         }
         last = t;
       }
@@ -12966,9 +13335,10 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
     if (e.persisted && run) pause("页面已恢复，请核对后继续");
   });
   try {
-    $("cancelled").hidden = !sessionStorage.getItem(pendingSlot);
     const saved = JSON.parse(sessionStorage.getItem(slot) || "null");
     const s = scan();
+    const pagePending = isPendingOnPage(s);
+    $("cancelled").hidden = !pagePending;
     const nav = performance.getEntriesByType("navigation")[0]?.type;
     if (
       saved &&
@@ -12983,15 +13353,15 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       if (
         saved.phase === "paused" ||
         saved.phase === "submitted" ||
-        sessionStorage.getItem(pendingSlot)
+        pagePending
       )
         pause(
-          sessionStorage.getItem(pendingSlot)
+          pagePending
             ? "请核对进度和待确认提交后继续"
             : "已恢复暂停位置，点击继续播放",
         );
       else start();
-    } else if (sessionStorage.getItem(pendingSlot))
+    } else if (pagePending)
       status("有待确认提交，请检查平台记录");
   } catch {
     status("检查点不可用，请检查浏览器存储权限");
