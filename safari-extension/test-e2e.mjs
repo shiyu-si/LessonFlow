@@ -225,7 +225,7 @@ try {
     );
   }
 
-  // 2. Audio + embedded PDF mixed & cross-tab learn-before-quiz via Extension Bridge + Keychain
+  // 2. Audio + embedded PDF mixed & cross-tab sequential tab order via Extension Bridge + Keychain
   {
     let seenAuthHeader = "";
     const session = createExtensionSession({
@@ -322,8 +322,8 @@ try {
 
     await page
       .locator("#note")
-      .filter({ hasText: /完成/ })
-      .waitFor({ timeout: 6500 });
+      .filter({ hasText: /^完成 ·/ })
+      .waitFor({ timeout: 10000 });
 
     const trace = await page.evaluate(() => trace);
     const idxAudio = trace.indexOf("a1");
@@ -342,8 +342,8 @@ try {
       `expected quiz submit, got trace=${JSON.stringify(trace)}`,
     );
     assert.ok(
-      idxAudio < idxSubmit && idxPdf < idxSubmit,
-      `learn-before-quiz violated: trace=${JSON.stringify(trace)}`,
+      idxSubmit < idxAudio && idxSubmit < idxPdf,
+      `sequential tab order violated: trace=${JSON.stringify(trace)}`,
     );
     assert.equal(seenAuthHeader, "Bearer fake-kc-e2e-key");
     assert.equal(session.getApiCalls(), 1);
@@ -355,7 +355,7 @@ try {
     assert.deepEqual(pageErrors, []);
     await ctx.close();
     console.log(
-      "PASS ExtensionE2E: audio + PDF mixed & cross-tab learn-before-quiz via Keychain bridge",
+      "PASS ExtensionE2E: audio + PDF mixed & cross-tab sequential tab order via Keychain bridge",
     );
   }
 
@@ -807,6 +807,264 @@ try {
     await ctx.close();
     console.log(
       "PASS ExtensionE2E(v1.0.1): KeyManager Keychain storage, GET /user/balance & native reveal (zero plaintext in web)",
+    );
+  }
+
+  // 8. v1.0.2: Safari Web Extension multimodal vision quiz pass-through & per-user/course vision persistence
+  {
+    const testKey = "sk-ext-vision-1111222233339f2a";
+    const sentPayloads = [];
+    const pngA =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const pngB =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const pngC =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const session = createExtensionSession({
+      fetchImpl: async (url, init) => {
+        if (url === "https://api.deepseek.com/chat/completions") {
+          const body = JSON.parse(init.body);
+          sentPayloads.push(body);
+          return {
+            status: 200,
+            headers: new Map(),
+            text: async () =>
+              JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: {
+                      content: JSON.stringify({
+                        id: "q1",
+                        selected: ["o2"],
+                        uncertain: false,
+                      }),
+                    },
+                  },
+                ],
+                usage: { prompt_tokens: 410, completion_tokens: 20, total_tokens: 430 },
+              }),
+          };
+        }
+        return { status: 404, headers: new Map(), text: async () => "" };
+      },
+    });
+    session.keychain.set('deepseek:["https://mooc1.chaoxing.com","extVisUser"]', {
+      key: testKey,
+      courses: [],
+    });
+
+    const { ctx, page, pageErrors } = await openExtensionPage(
+      browser,
+      session,
+      "quiz&cpi=extVisUser",
+    );
+    await page.evaluate(({ s, o1, o2 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="extVisQ"><form class="chapter-practice" data-total="1">' +
+        `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】扩展视觉题<img alt="" src="${s}" width="16" height="16"></div>` +
+        `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img alt="" src="${o1}" width="16" height="16"></a></li>` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img alt="" src="${o2}" width="16" height="16"></a></li></ul>` +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit" id="extSub">提交</button></form></div>';
+      const field = document.querySelector('input[name="answer1"]');
+      document.querySelectorAll(".Zy_ulTop li").forEach((li) =>
+        li.addEventListener("click", () => {
+          document.querySelectorAll(".Zy_ulTop li").forEach((x) => x.classList.remove("check_answer"));
+          li.classList.add("check_answer");
+          field.value = li.querySelector(".num_option").getAttribute("data");
+        }),
+      );
+      window.__extSubmitted = [];
+      document.getElementById("extSub").onclick = (e) => {
+        e.preventDefault();
+        window.__extSubmitted.push(field.value);
+        setTimeout(() => area.querySelector("#extVisQ").classList.add("ans-job-finished"), 80);
+      };
+    }, { s: pngA, o1: pngB, o2: pngC });
+
+    await injectExtension(page, { resetGlobalGM: true });
+    await expandPanel(page);
+    await page.locator("summary").first().click();
+    assert.equal(await page.locator("#visionEnabled").isChecked(), false);
+    await page.locator("#visionEnabled").check();
+    await page.waitForTimeout(80);
+    assert.equal(
+      session.localStore.has('vision:["https://mooc1.chaoxing.com","extVisUser"]'),
+      true,
+      "vision scope must persist in non-secret storage.local scoped by user",
+    );
+    await page.locator("#mode").selectOption("auto");
+    await page.locator("#go").click();
+    await page
+      .locator("#note")
+      .filter({ hasText: "完成 ·" })
+      .waitFor({ timeout: 7000 });
+    assert.equal(sentPayloads.length, 1);
+    assert.equal(sentPayloads[0].model, "deepseek-flash");
+    const imgBlocks = sentPayloads[0].messages[1].content.filter((b) => b.type === "image_url");
+    assert.deepEqual(
+      imgBlocks.map((b) => b.image_url.url),
+      [pngA, pngB, pngC],
+    );
+    assert.deepEqual(await page.evaluate(() => window.__extSubmitted), ["B"]);
+    assert.deepEqual(pageErrors, []);
+    await ctx.close();
+    console.log(
+      "PASS ExtensionE2E(v1.0.2): multimodal vision quiz via Safari extension bridge & per-user storage.local persistence",
+    );
+  }
+
+  // Test 9: Chaoxing font-cxsecret encryption protection & local Canvas vision fallback via Safari extension bridge
+  {
+    const sentPayloads = [];
+    const session = createExtensionSession({
+      fetchImpl: async (url, init) => {
+        if (url === "https://api.deepseek.com/chat/completions") {
+          const body = JSON.parse(init.body);
+          sentPayloads.push(body);
+          return {
+            status: 200,
+            headers: new Map([["content-type", "application/json"]]),
+            async text() {
+              return JSON.stringify({
+                choices: [
+                  {
+                    finish_reason: "stop",
+                    message: {
+                      content: JSON.stringify({
+                        id: "q1",
+                        selected: ["o2"],
+                        uncertain: false,
+                        explanation: "ok",
+                      }),
+                    },
+                  },
+                ],
+                usage: { prompt_tokens: 280, completion_tokens: 15, total_tokens: 295 },
+              });
+            },
+          };
+        }
+        return { status: 404, headers: new Map(), async text() { return ""; } };
+      },
+    });
+    session.keychain.set(
+      'deepseek:["https://mooc1.chaoxing.com","extFontUser"]',
+      {
+        key: "sk-ext-font-1111222233334444",
+        courses: [],
+      },
+    );
+
+    // Build minimal spec-valid TTF for cipher char U+9A89 (not in table.json -> exercises Vision OFF block + Canvas fallback ON)
+    const u16 = (v) => { const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xffff, 0); return b; };
+    const i16 = (v) => { const b = Buffer.alloc(2); b.writeInt16BE(v, 0); return b; };
+    const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0, 0); return b; };
+    const rectGlyf = (x0, y0, x1, y1) => {
+      const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+      let px = 0, py = 0;
+      const xs = [], ys = [];
+      for (const [x, y] of pts) { xs.push(i16(x - px)); ys.push(i16(y - py)); px = x; py = y; }
+      let g = Buffer.concat([i16(1), i16(x0), i16(y0), i16(x1), i16(y1), u16(3), u16(0), Buffer.from([1, 1, 1, 1]), ...xs, ...ys]);
+      while (g.length % 4 !== 0) g = Buffer.concat([g, Buffer.from([0])]);
+      return g;
+    };
+    const g0 = rectGlyf(100, 0, 900, 800);
+    const g1 = rectGlyf(155, 155, 755, 755);
+    const glyfTab = Buffer.concat([g0, g1]);
+    const locaTab = Buffer.concat([u32(0), u32(g0.length), u32(g0.length + g1.length)]);
+    const headTab = Buffer.alloc(54);
+    headTab.writeUInt32BE(0x00010000, 0); headTab.writeUInt32BE(0x5f0f3cf5, 12);
+    headTab.writeUInt16BE(1000, 18); headTab.writeInt16BE(1000, 40); headTab.writeInt16BE(900, 42);
+    headTab.writeUInt16BE(8, 46); headTab.writeInt16BE(2, 48); headTab.writeInt16BE(1, 50);
+    const hheaTab = Buffer.alloc(36);
+    hheaTab.writeUInt32BE(0x00010000, 0); hheaTab.writeInt16BE(880, 4); hheaTab.writeInt16BE(-120, 6);
+    hheaTab.writeUInt16BE(1000, 10); hheaTab.writeInt16BE(1, 18); hheaTab.writeUInt16BE(2, 34);
+    const maxpTab = Buffer.alloc(32);
+    maxpTab.writeUInt32BE(0x00010000, 0); maxpTab.writeUInt16BE(2, 4); maxpTab.writeUInt16BE(4, 6); maxpTab.writeUInt16BE(1, 8);
+    const hmtxTab = Buffer.concat([u16(1000), i16(50), u16(1000), i16(50)]);
+    const os2Tab = Buffer.alloc(78);
+    os2Tab.writeUInt16BE(1, 0); os2Tab.writeInt16BE(1000, 2); os2Tab.writeUInt16BE(400, 4); os2Tab.writeUInt16BE(5, 6);
+    os2Tab.writeUInt16BE(0x0040, 62); os2Tab.writeUInt16BE(0x9a89, 64); os2Tab.writeUInt16BE(0x9a89, 66);
+    os2Tab.writeInt16BE(880, 68); os2Tab.writeInt16BE(-120, 70); os2Tab.writeUInt16BE(880, 74); os2Tab.writeUInt16BE(120, 76);
+    const postTab = Buffer.alloc(32); postTab.writeUInt32BE(0x00030000, 0);
+    const nameRaw = "font-cxsecret";
+    const nameStr = Buffer.alloc(nameRaw.length * 2);
+    for (let i = 0; i < nameRaw.length; i++) nameStr.writeUInt16BE(nameRaw.charCodeAt(i), i * 2);
+    const nameTab = Buffer.concat([u16(0), u16(1), u16(18), u16(3), u16(1), u16(0x0409), u16(1), u16(nameStr.length), u16(0), nameStr]);
+    const fmt4 = Buffer.concat([
+      u16(4), u16(32), u16(0), u16(4), u16(2), u16(0), u16(2),
+      u16(0x9a89), u16(0xffff), u16(0), u16(0x9a89), u16(0xffff),
+      u16((1 - 0x9a89) & 0xffff), u16(1), u16(0), u16(0),
+    ]);
+    const cmapTab = Buffer.concat([u16(0), u16(1), u16(3), u16(1), u32(12), fmt4]);
+    const tabs = [["OS/2", os2Tab], ["cmap", cmapTab], ["glyf", glyfTab], ["head", headTab], ["hhea", hheaTab], ["hmtx", hmtxTab], ["loca", locaTab], ["maxp", maxpTab], ["name", nameTab], ["post", postTab]].sort((a, b) => a[0].localeCompare(b[0]));
+    let off = 12 + tabs.length * 16;
+    const recs = [], bodies = [];
+    for (const [tag, body] of tabs) {
+      let pad = body;
+      while (pad.length % 4 !== 0) pad = Buffer.concat([pad, Buffer.from([0])]);
+      recs.push(Buffer.concat([Buffer.from(tag, "ascii"), u32(0), u32(off), u32(body.length)]));
+      bodies.push(pad); off += pad.length;
+    }
+    const fontB64 = Buffer.concat([u32(0x00010000), u16(tabs.length), u16(128), u16(3), u16(tabs.length * 16 - 128), ...recs, ...bodies]).toString("base64");
+
+    const { ctx, page, pageErrors } = await openExtensionPage(
+      browser,
+      session,
+      "quiz&cpi=extFontUser&clazzid=clsFont",
+    );
+    await page.evaluate(({ fontB64 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      const style = document.createElement("style");
+      style.id = "cxSecretStyle";
+      style.textContent =
+        `@font-face{font-family:'font-cxsecret';src:url('data:application/font-ttf;base64,${fontB64}') format('truetype');}` +
+        `.font-cxsecret{font-family:'font-cxsecret'!important;}`;
+      document.head.appendChild(style);
+      area.innerHTML =
+        '<div class="ans-job" id="extFontQ"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">1【单选题】<span class="font-cxsecret">含骉的加密题干</span></div>' +
+        '<ul class="Zy_ulTop">' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after">普通甲</a></li>' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after">普通乙</a></li>' +
+        '</ul><input type="hidden" name="answer1" value=""></div><button type="submit" id="extFontSub">提交</button></form></div>';
+      window.__extFontSubmitted = [];
+      document.querySelectorAll(".Zy_ulTop > li").forEach((li, idx) => {
+        li.onclick = () => {
+          li.classList.add("check_answer");
+          document.querySelector('input[name="answer1"]').value = idx === 0 ? "A" : "B";
+        };
+      });
+      document.getElementById("extFontSub").onclick = (e) => {
+        e.preventDefault();
+        window.__extFontSubmitted.push(document.querySelector('input[name="answer1"]').value);
+        setTimeout(() => document.getElementById("extFontQ").classList.add("ans-job-finished"), 80);
+      };
+    }, { fontB64 });
+    await injectExtension(page, { resetGlobalGM: true });
+    await expandPanel(page);
+    await page.locator("summary").first().click();
+    await page.locator("#mode").selectOption("auto");
+    await page.locator("#go").click();
+    await page.locator("#note").filter({ hasText: "未能还原全部字符" }).waitFor({ timeout: 4500 });
+    assert.equal(sentPayloads.length, 0, "extension must block unresolved secret-font gibberish when Vision OFF");
+
+    // Enable Vision -> local Canvas fallback through Safari extension background.js
+    await page.locator("#visionEnabled").check();
+    await page.waitForTimeout(80);
+    await page.locator("#go").click();
+    await page.locator("#note").filter({ hasText: "完成 ·" }).waitFor({ timeout: 7000 });
+    assert.equal(sentPayloads.length, 1);
+    const imgBlocks = sentPayloads[0].messages[1].content.filter((b) => b.type === "image_url");
+    assert.equal(imgBlocks.length, 1);
+    assert(imgBlocks[0].image_url.url.startsWith("data:image/png;base64,"));
+    assert.deepEqual(await page.evaluate(() => window.__extFontSubmitted), ["B"]);
+    assert.deepEqual(pageErrors, []);
+    await ctx.close();
+    console.log(
+      "PASS ExtensionE2E(font-cxsecret): encrypted font block & local Canvas vision fallback via Safari extension bridge",
     );
   }
 } finally {

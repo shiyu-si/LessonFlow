@@ -19,6 +19,7 @@ function sanitizeError(err, fallback = "UNKNOWN_ERROR") {
         ? err.message
         : "";
   const cleaned = raw
+    .replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, "[REDACTED_IMAGE_DATA]")
     .replace(/sk-[A-Za-z0-9_-]{4,}/g, "[REDACTED_KEY]")
     .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
     .replace(/\/Users\/[^\s"'`]+/g, "[REDACTED_PATH]")

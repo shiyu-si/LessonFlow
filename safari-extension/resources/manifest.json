@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "课序 · LessonFlow",
-  "version": "1.0.1",
+  "version": "1.0.6",
   "description": "按平台确认的顺序播放课程并协助处理章节练习（独立 Safari 扩展版）",
   "icons": {
     "16": "images/icon-16.png",

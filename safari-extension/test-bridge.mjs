@@ -821,3 +821,66 @@ function createMockPopupDom() {
     "PASS ExtensionBridge(v1.0.1): native reveal request validates identifiers and never returns plaintext to web",
   );
 }
+
+// 12. v1.0.2: multimodal image_url chat/completions pass-through & base64 error redaction
+{
+  const captured = [];
+  const sampleDataUrl =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const env = createMockEnv(async (url, init) => {
+    captured.push({ url, method: init.method, body: JSON.parse(init.body) });
+    if (init.headers.Authorization.includes("trigger-b64-err")) {
+      throw new Error("Upstream failed for " + sampleDataUrl + " with sk-leak999999");
+    }
+    return {
+      status: 200,
+      headers: new Map(),
+      text: async () =>
+        JSON.stringify({
+          choices: [{ finish_reason: "stop", message: { content: '{"id":"q4","selected":["o2"],"uncertain":false}' } }],
+        }),
+    };
+  });
+  const bg = env.bg;
+  const payload = JSON.stringify({
+    model: "deepseek-flash",
+    response_format: { type: "json_object" },
+    messages: [
+      { role: "system", content: "vision" },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "题号: q4" },
+          { type: "image_url", image_url: { url: sampleDataUrl } },
+        ],
+      },
+    ],
+  });
+  const ok = await bg.handleMessage({
+    type: "lf.http.request",
+    requestId: "vis-ok-1",
+    url: "https://api.deepseek.com/chat/completions",
+    method: "POST",
+    headers: { Authorization: "Bearer sk-test-vision-bridge-1234" },
+    data: payload,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.status, 200);
+  assert.equal(captured[0].body.model, "deepseek-flash");
+  assert.equal(captured[0].body.messages[1].content[1].image_url.url, sampleDataUrl);
+
+  const errRes = await bg.handleMessage({
+    type: "lf.http.request",
+    requestId: "vis-err-1",
+    url: "https://api.deepseek.com/chat/completions",
+    method: "POST",
+    headers: { Authorization: "Bearer trigger-b64-err" },
+    data: payload,
+  });
+  assert.equal(errRes.ok, false);
+  assert.doesNotMatch(errRes.error, /iVBORw0KGgo|sk-leak999999/);
+  assert.match(errRes.error, /\[REDACTED_IMAGE_DATA\]/);
+  console.log(
+    "PASS ExtensionBridge(v1.0.2): multimodal image_url chat pass-through & base64 error redaction",
+  );
+}

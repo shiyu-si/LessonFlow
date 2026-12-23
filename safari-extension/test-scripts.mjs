@@ -510,11 +510,11 @@ function runScript(scriptPath, args, env) {
       { ...tc.env, XCODEPROJ: xcodeproj, OUT_DIR: cleanOut },
     );
     assert.equal(pkgRes.status, 0, `clean --mode package failed: ${pkgRes.stderr}`);
-    const zipPath = path.join(cleanOut, "LessonFlow-macOS-v1.0.1.zip");
-    const dmgPath = path.join(cleanOut, "LessonFlow-macOS-v1.0.1.dmg");
+    const zipPath = path.join(cleanOut, "LessonFlow-macOS-v1.0.6.zip");
+    const dmgPath = path.join(cleanOut, "LessonFlow-macOS-v1.0.6.dmg");
     const sumsPath = path.join(cleanOut, "SHA256SUMS.txt");
-    assert.ok(existsSync(zipPath), "expected LessonFlow-macOS-v1.0.1.zip");
-    assert.ok(existsSync(dmgPath), "expected LessonFlow-macOS-v1.0.1.dmg");
+    assert.ok(existsSync(zipPath), "expected LessonFlow-macOS-v1.0.6.zip");
+    assert.ok(existsSync(dmgPath), "expected LessonFlow-macOS-v1.0.6.dmg");
     assert.ok(existsSync(sumsPath), "expected SHA256SUMS.txt");
     execFileSync("shasum", ["-a", "256", "-c", "SHA256SUMS.txt"], {
       cwd: cleanOut,
@@ -600,12 +600,12 @@ function runScript(scriptPath, args, env) {
 
       // Verify temporary pre-staple zip was removed and FINAL ZIP + DMG contain the STAPLED app!
       assert.equal(
-        existsSync(path.join(cleanNotaryOut, "LessonFlow-macOS-v1.0.1-notarize-tmp.zip")),
+        existsSync(path.join(cleanNotaryOut, "LessonFlow-macOS-v1.0.6-notarize-tmp.zip")),
         false,
         "temporary pre-staple zip should be removed",
       );
-      const finalZip = path.join(cleanNotaryOut, "LessonFlow-macOS-v1.0.1.zip");
-      const finalDmg = path.join(cleanNotaryOut, "LessonFlow-macOS-v1.0.1.dmg");
+      const finalZip = path.join(cleanNotaryOut, "LessonFlow-macOS-v1.0.6.zip");
+      const finalDmg = path.join(cleanNotaryOut, "LessonFlow-macOS-v1.0.6.dmg");
       assert.ok(existsSync(finalZip), "final stapled ZIP must exist");
       assert.ok(existsSync(finalDmg), "final stapled DMG must exist");
       assert.match(

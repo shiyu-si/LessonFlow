@@ -1,6 +1,7 @@
 import { webkit } from "playwright";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import assert from "node:assert/strict";
 const browser = await webkit.launch();
 const html = readFileSync("tests/course.html", "utf8");
@@ -720,8 +721,14 @@ try {
       { startTab, preDone },
     );
   }
+  const useDeferredOrder = async () => {
+    await p.locator("summary").first().click();
+    await p.locator("#deferQuizzes").check();
+    await p.locator("summary").first().click();
+  };
   await test("Queue: CrossTab A(quiz) B(2 videos) C(audio+2 PDFs) learn first then A once then advance", async () => {
     await crossTabABC({ startTab: 0 });
+    await useDeferredOrder();
     await p.locator("summary").first().click();
     await p.locator("#readDocs").check();
     await p.locator("#readSpeed").selectOption("80");
@@ -804,6 +811,7 @@ try {
         return origGM(o);
       };
     });
+    await useDeferredOrder();
     await start("auto");
     await wait("完成 ·", 15000);
     const t = await ev(() => trace);
@@ -898,6 +906,7 @@ try {
       };
     });
     await p.waitForSelector("#lazyQuizA");
+    await useDeferredOrder();
     await start("auto");
     await wait("完成 ·", 15000);
     assert.deepEqual(await ev(() => trace), [
@@ -941,6 +950,7 @@ try {
         sessionStorage.clicks = Number(sessionStorage.clicks || 0) + 1;
       };
     });
+    await useDeferredOrder();
     await start("auto");
     await wait("已点击提交", 10000);
     assert.equal(await ev(() => sessionStorage.clicks), "1");
@@ -1132,6 +1142,7 @@ try {
         job("vLock") +
         "</div>";
     });
+    await useDeferredOrder();
     await start("auto");
     await wait("页签 2", 8000);
     assert.equal(await ev(() => calls.length), 0);
@@ -1170,6 +1181,7 @@ try {
     await p.locator("summary").first().click();
     await p.locator("#readDocs").uncheck();
     await p.locator("summary").first().click();
+    await useDeferredOrder();
     await start("auto");
     await wait("请手动阅读文档", 8000);
     assert.equal(await ev(() => calls.length), 0);
@@ -1266,6 +1278,7 @@ try {
             }),
         );
       }, onReturnAction);
+      await useDeferredOrder();
     }
 
     // 1. Replacement paper ID + stem -> pauses with 0 calls, 0 fills, 0 submits
@@ -3313,7 +3326,7 @@ try {
       [
         () => {
           document.querySelector(".TiMu h3").textContent =
-            "【填空题】请填写答案";
+            "【连线题】请将左右两侧匹配";
         },
         "未知题型",
       ],
@@ -5715,6 +5728,2971 @@ try {
       await wait("已取消原生查看请求");
       assert.equal(await ev(() => window.revealCalls), 0);
     }
+  });
+
+  await test("MultiTabQuiz: 1. 7-tab unready work card never labels video and distinguishes 4 Q1 control failures", async () => {
+    await open("quiz&cpi=mtq1");
+    await p.route("**/ananas/modules/work/index.html*", (r) =>
+      r.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html><body><div id="workHost"></div></body></html>',
+      }),
+    );
+    await p.route("**/mooc-ans/work/doHomeWorkNew*", (r) =>
+      r.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html><head><title>章节测验</title></head><body><div id="paperRoot"></div></body></html>',
+      }),
+    );
+    await ev(
+      () =>
+        new Promise((resolve) => {
+          area.innerHTML =
+            '<ul class="prev_ul">' +
+            ["学习目标", "PPT", "同课异构", "章节测试", "其他学习视频", "推荐书目", "课程思政"]
+              .map(
+                (label, idx) =>
+                  `<li class="${idx === 3 ? "active" : ""}" data-tab-id="tab-${idx + 1}">${label}</li>`,
+              )
+              .join("") +
+            '</ul><div id="stage">' +
+            '<div class="ans-attach-ct"><div class="ans-job-icon" aria-label="任务点未完成">任务</div>' +
+            '<iframe id="wf" src="/ananas/modules/work/index.html"></iframe></div></div>';
+          document.getElementById("wf").onload = () => resolve();
+        }),
+    );
+    // Before inner doHomeWorkNew loads: card must NOT be mislabeled as "视频 · 待核对"
+    await click("diag");
+    const queueBefore = await p.locator("#queue").textContent();
+    const infoBefore = await p.locator("#info").textContent();
+    assert.doesNotMatch(queueBefore, /视频 · 待核对/, "unready work card must never show 视频 · 待核对");
+    assert.match(queueBefore, /测验 · 待核对/);
+    assert.match(infoBefore, /页签 4\/7/);
+    assert.match(infoBefore, /测验待就绪|有未识别的必做任务/);
+
+    // Mount inner doHomeWorkNew with 5 single-choice questions and test all 4 distinct failure sub-conditions on Q1
+    const mountPaper = async (q1Html) => {
+      await p.evaluate(
+        (q1) =>
+          new Promise((resolve) => {
+            const wdoc = document.getElementById("wf").contentDocument;
+            const host = wdoc.getElementById("workHost");
+            host.innerHTML =
+              '<iframe id="innerWork" src="/mooc-ans/work/doHomeWorkNew?jobid=w21"></iframe>';
+            const inner = wdoc.getElementById("innerWork");
+            inner.onload = () => {
+              const d = inner.contentDocument;
+              const okQ = (n) =>
+                `<div class="TiMu"><div class="Zy_TItle">【单选题】第${n}题关于π与∞的题干</div>` +
+                `<ul><li><label><input type="radio" name="q${n}">选项A-${n}</label></li>` +
+                `<li><label><input type="radio" name="q${n}">选项B-${n}</label></li></ul></div>`;
+              d.getElementById("paperRoot").innerHTML =
+                `<h2>章节测验</h2><form id="form1"><div class="mark_sum">共 5 题</div>` +
+                q1 +
+                okQ(2) +
+                okQ(3) +
+                okQ(4) +
+                okQ(5) +
+                `<button type="submit">提交</button></form>`;
+              resolve();
+            };
+          }),
+        q1Html,
+      );
+      await click("diag");
+      return p.locator("#info").textContent();
+    };
+
+    // 1a. Fewer than 2 native controls (0 inputs, non-standard unrecognized markup)
+    const infoLt2 = await mountPaper(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】敏感题干SECRET_LT2</div><div class="plain-opts"><span>甲</span><span>乙</span></div></div>`,
+    );
+    assert.match(infoLt2, /第 1 题.*原生选项控件不足 2 个/);
+    assert.match(infoLt2, /题1\(single/);
+    assert.match(infoLt2, /题2\(single/);
+    assert.doesNotMatch(infoLt2, /SECRET_LT2|甲|乙|w21/);
+
+    // 1b. Multiple unassociated inputs inside same <li>
+    const infoLiMulti = await mountPaper(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】敏感题干SECRET_LIMULTI</div><ul><li><input type="radio" name="q1"><input type="radio" name="q1"><span class="after">合并项</span></li></ul></div>`,
+    );
+    assert.match(infoLiMulti, /第 1 题.*同一列表项包含多个未关联控件/);
+    assert.doesNotMatch(infoLiMulti, /SECRET_LIMULTI/);
+
+    // 1c. Disabled control
+    const infoDisabled = await mountPaper(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】敏感题干SECRET_DIS</div><ul><li><label><input type="radio" name="q1" disabled>选项1</label></li><li><label><input type="radio" name="q1">选项2</label></li></ul></div>`,
+    );
+    assert.match(infoDisabled, /第 1 题.*已禁用/);
+    assert.doesNotMatch(infoDisabled, /SECRET_DIS/);
+
+    // 1d. Type mismatch (checkbox inside 【单选题】)
+    const infoMismatch = await mountPaper(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】敏感题干SECRET_TYPE</div><ul><li><label><input type="checkbox" name="q1">选项1</label></li><li><label><input type="checkbox" name="q1">选项2</label></li></ul></div>`,
+    );
+    assert.match(infoMismatch, /第 1 题.*题型与控件类型不符/);
+    assert.doesNotMatch(infoMismatch, /SECRET_TYPE/);
+  });
+
+  await test("MultiTabQuiz: 2. 5 single-choice Chaoxing custom rows & hidden radio + π/∞/sup/sub parse, select, readback and submit once", async () => {
+    // Part A: Chaoxing .stem_answer .answerBg custom option rows + hidden answer input (must NOT mutate hidden input directly!)
+    await open("quiz&cpi=mtq2a");
+    await p.route("**/ananas/modules/work/index.html*", (r) =>
+      r.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html><body><iframe id="innerWork" src="/mooc-ans/work/doHomeWorkNew?jobid=w5custom"></iframe></body></html>',
+      }),
+    );
+    await p.route("**/mooc-ans/work/doHomeWorkNew*", (r) =>
+      r.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html><head><title>章节测验</title></head><body>
+          <h2>章节测验 · 信号的描述与分类</h2>
+          <form id="form1"><div class="mark_sum">共 5 题</div><div id="qs"></div><button type="submit" id="subBtn">提交</button></form>
+          <script>
+            window.__hiddenDirectMutations = 0;
+            const qs = document.getElementById('qs');
+            const specs = [
+              { stem: '周期信号的周期 T = 2π/ω，其基波频率为？', opts: ['f = ω/(2π)', 'f = 2πω', 'f = ∞', 'e<sup>-t</sup>'] },
+              { stem: '冲激信号 δ(t) 在 t=0 处趋于 ∞，满足 x<sub>0</sub> 性质的是？', opts: ['性质甲', '性质乙', '性质丙', '性质丁'] },
+              { stem: '连续时间信号 x(t) = e<sup>-2t</sup> 属于？', opts: ['能量信号', '功率信号', '非确定信号', '离散信号'] },
+              { stem: '关于采样间隔 T<sub>s</sub> 与频率的关系？', opts: ['反比', '正比', '无关', '常数 ∞'] },
+              { stem: '下列满足周期性 sin(πt) 的选项是？', opts: ['T=1', 'T=2', 'T=π', 'T=2π'] },
+            ];
+            specs.forEach((sp, idx) => {
+              const qn = idx + 1;
+              const div = document.createElement('div');
+              div.className = 'TiMu';
+              div.innerHTML = '<div class="Zy_TItle">【单选题】' + qn + '. ' + sp.stem + '</div>' +
+                '<div class="stem_answer">' +
+                sp.opts.map((opt, oi) =>
+                  '<div class="clearfix answerBg singleQ" data-value="' + String.fromCharCode(65 + oi) + '">' +
+                    '<span class="num_option fl" data="' + String.fromCharCode(65 + oi) + '">' + String.fromCharCode(65 + oi) + '</span>' +
+                    '<div class="fl answer_p"><p>' + opt + '</p></div>' +
+                  '</div>'
+                ).join('') +
+                '</div><input type="hidden" name="answer' + qn + '" value="">';
+              const rows = Array.from(div.querySelectorAll('.answerBg'));
+              const hidden = div.querySelector('input[type=hidden]');
+              let trustedHiddenVal = '';
+              const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+              Object.defineProperty(hidden, 'value', {
+                get() { return desc.get.call(this); },
+                set(v) {
+                  if (v !== trustedHiddenVal) window.__hiddenDirectMutations++;
+                  desc.set.call(this, v);
+                }
+              });
+              rows.forEach((row) => {
+                row.addEventListener('click', () => {
+                  rows.forEach((r) => {
+                    r.classList.remove('check_answer');
+                    r.querySelector('.num_option').classList.remove('check_answer');
+                  });
+                  row.classList.add('check_answer');
+                  row.querySelector('.num_option').classList.add('check_answer');
+                  trustedHiddenVal = row.dataset.value;
+                  hidden.value = trustedHiddenVal;
+                });
+              });
+              qs.appendChild(div);
+            });
+            document.getElementById('subBtn').addEventListener('click', (e) => {
+              e.preventDefault();
+              window.top.record('submit-custom');
+              setTimeout(() => {
+                const icon = window.top.document.querySelector('.ans-job-icon');
+                icon.setAttribute('aria-label', '任务点已完成');
+              }, 120);
+            });
+          </script>
+        </body></html>`,
+      }),
+    );
+    await ev(
+      () =>
+        new Promise((resolve) => {
+          window.record = record;
+          document.querySelector("[data-chapter-id=b]").remove();
+          area.innerHTML =
+            '<div class="ans-attach-ct"><div class="ans-job-icon" aria-label="任务点未完成">任务</div>' +
+            '<iframe id="wf" src="/ananas/modules/work/index.html"></iframe></div>';
+          // Shuffled target options across 5 questions
+          const expectedMap = { q1: ["o3"], q2: ["o1"], q3: ["o4"], q4: ["o2"], q5: ["o3"] };
+          GM.xmlHttpRequest = (o) => {
+            const q = JSON.parse(JSON.parse(o.data).messages[1].content);
+            calls.push(q);
+            const a = { id: q.id, selected: expectedMap[q.id], uncertain: false };
+            setTimeout(
+              () =>
+                o.onload({
+                  status: 200,
+                  responseText: JSON.stringify({
+                    choices: [{ finish_reason: "stop", message: { content: JSON.stringify(a) } }],
+                  }),
+                }),
+              10,
+            );
+            return { abort() {} };
+          };
+          const wf = document.getElementById("wf");
+          wf.onload = () => {
+            const inner = wf.contentDocument.getElementById("innerWork");
+            if (inner?.contentDocument?.readyState === "complete") resolve();
+            else inner.onload = () => resolve();
+          };
+        }),
+    );
+    await click("diag");
+    const diagText = await p.locator("#info").textContent();
+    assert.match(diagText, /可解析 5 题/);
+    await start("auto");
+    await wait("完成 ·", 7000);
+    assert.deepEqual(await ev(() => trace), ["submit-custom"]);
+    const verifyCustom = await ev(() => {
+      const inner = document.getElementById("wf").contentDocument.getElementById("innerWork").contentDocument;
+      const selected = Array.from(inner.querySelectorAll(".TiMu")).map((b) => {
+        const rows = Array.from(b.querySelectorAll(".answerBg"));
+        return rows.flatMap((r, j) => (r.classList.contains("check_answer") ? ["o" + (j + 1)] : []));
+      });
+      return {
+        selected,
+        hiddenMutations: inner.defaultView.__hiddenDirectMutations,
+        q1Stem: calls[0].stem,
+        q1Opt4: calls[0].options[3].text,
+        q2Stem: calls[1].stem,
+        q3Stem: calls[2].stem,
+        q4Stem: calls[3].stem,
+      };
+    });
+    assert.deepEqual(verifyCustom.selected, [["o3"], ["o1"], ["o4"], ["o2"], ["o3"]]);
+    assert.equal(verifyCustom.hiddenMutations, 0, "must never mutate hidden inputs directly");
+    assert.match(verifyCustom.q1Stem, /π/);
+    assert.match(verifyCustom.q1Opt4, /e\^\{-t\}/);
+    assert.match(verifyCustom.q2Stem, /∞/);
+    assert.match(verifyCustom.q2Stem, /x_\{0\}/);
+    assert.match(verifyCustom.q3Stem, /e\^\{-2t\}/);
+    assert.match(verifyCustom.q4Stem, /T_\{s\}/);
+
+    // Part B: Hidden native input[type=radio] paired with classic Chaoxing <label class="fl before">A</label><a class="fl after">选项正文</a>
+    await open("quiz&cpi=mtq2b");
+    await ev(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="hiddenNative"><div class="chapter-practice" data-total="2">' +
+        [1, 2]
+          .map(
+            (n) =>
+              `<div class="TiMu"><h3 class="Zy_TItle">【单选题】隐藏单选第${n}题</h3><ul class="Zy_ulTop">` +
+              `<li><label class="fl before"><input type="radio" name="hn${n}" style="display:none"><i>A</i></label><a class="fl after">正文甲${n}</a></li>` +
+              `<li><label class="fl before"><input type="radio" name="hn${n}" style="display:none"><i>B</i></label><a class="fl after">正文乙${n}</a></li>` +
+              `</ul></div>`,
+          )
+          .join("") +
+        '<button type="submit">提交</button></div></div>';
+      window.answer = { selected: ["o2"] };
+    });
+    await click("diag");
+    assert.match(await p.locator("#info").textContent(), /可解析 2 题/);
+    await start("fill");
+    await wait("已回填");
+    const hnCheck = await ev(() => ({
+      optTexts: calls[0].options.map((o) => o.text),
+      checked: Array.from(document.querySelectorAll(".TiMu")).map((b) =>
+        Array.from(b.querySelectorAll("input[type=radio]")).map((c) => c.checked),
+      ),
+    }));
+    assert.match(hnCheck.optTexts[0], /正文甲1/);
+    assert.match(hnCheck.optTexts[1], /正文乙1/);
+    assert.deepEqual(hnCheck.checked, [
+      [false, true],
+      [false, true],
+    ]);
+  });
+
+  await test("MultiTabQuiz: 3. click no-op, rerender/reorder, existing conflict, and invalid response never mis-submit", async () => {
+    const buildCustomPage = async (opts = {}) => {
+      await open("quiz&cpi=mtq3");
+      await p.evaluate((cfg) => {
+        document.querySelector("[data-chapter-id=b]").remove();
+        area.innerHTML =
+          '<div class="ans-job" id="customGuard"><div class="chapter-practice" data-total="2">' +
+          [1, 2]
+            .map(
+              (n) =>
+                `<div class="TiMu"><div class="Zy_TItle">【单选题】防错第${n}题</div><div class="stem_answer">` +
+                `<div class="clearfix answerBg singleQ" data-value="A"><span class="num_option fl" data="A">A</span><div class="fl answer_p"><p>项甲${n}</p></div></div>` +
+                `<div class="clearfix answerBg singleQ" data-value="B"><span class="num_option fl" data="B">B</span><div class="fl answer_p"><p>项乙${n}</p></div></div>` +
+                `</div></div>`,
+            )
+            .join("") +
+          '<button type="submit" id="subG">提交</button></div></div>';
+        document.getElementById("subG").onclick = (e) => {
+          e.preventDefault();
+          record("submit");
+        };
+        document.querySelectorAll(".TiMu").forEach((b, qi) => {
+          const rows = Array.from(b.querySelectorAll(".answerBg"));
+          if (cfg.preselectQ2 && qi === 1) {
+            rows[0].classList.add("check_answer");
+            rows[0].querySelector(".num_option").classList.add("check_answer");
+          }
+          rows.forEach((row) => {
+            row.addEventListener("click", () => {
+              if (cfg.noopClick) return;
+              rows.forEach((r) => {
+                r.classList.remove("check_answer");
+                r.querySelector(".num_option").classList.remove("check_answer");
+              });
+              row.classList.add("check_answer");
+              row.querySelector(".num_option").classList.add("check_answer");
+            });
+          });
+        });
+        window.answer = cfg.invalidResp
+          ? { selected: ["o9"], uncertain: false }
+          : { selected: ["o2"], uncertain: false };
+        if (cfg.reorderDuringSolve) {
+          const orig = GM.xmlHttpRequest;
+          GM.xmlHttpRequest = (o) => {
+            const box = document.querySelector(".TiMu .stem_answer");
+            box.appendChild(box.firstElementChild);
+            return orig(o);
+          };
+        }
+      }, opts);
+    };
+
+    // 3a. Click no-op: click does not update DOM selected state -> readback fails, zero submit
+    await buildCustomPage({ noopClick: true });
+    await start("auto");
+    await wait(/回读|发生变化/);
+    assert.deepEqual(await ev(() => trace), []);
+
+    // 3b. Option reorder mid-request -> fails before click, zero submit
+    await buildCustomPage({ reorderDuringSolve: true });
+    await start("auto");
+    await wait("发生变化");
+    assert.deepEqual(await ev(() => trace), []);
+
+    // 3c. Existing conflicting answer on Q2 -> conflict error, preserves existing selection, zero submit
+    await buildCustomPage({ preselectQ2: true });
+    await start("auto");
+    await wait("第 2 题存在冲突");
+    assert.deepEqual(await ev(() => trace), []);
+    assert.equal(
+      await ev(() => document.querySelectorAll(".TiMu")[1].querySelectorAll(".answerBg")[0].classList.contains("check_answer")),
+      true,
+    );
+
+    // 3d. Invalid AI response -> stops cleanly, zero submit
+    await buildCustomPage({ invalidResp: true });
+    await start("auto");
+    await wait(/答案无效|未返回有效结果|未能解析/, 8000);
+    assert.deepEqual(await ev(() => trace), []);
+  });
+
+  await test("MultiTabQuiz: 4. 7-tab sequential quizzes at Tab 4 with overlapping Tab 5 mount, duplicate wrapper IDs, and start-from-Tab1", async () => {
+    const setup7Tab = async (initialTabIdx = 3, mode = "auto", optionalTabs = false) => {
+      await open("quiz&cpi=mtq4");
+      // Simulate the real tab 3 -> 4 transition with a parser blocked in <head>.
+      let headLoads = 0;
+      await p.route("**/slow-head.js", async (route) => {
+        headLoads++;
+        await new Promise((resolve) => setTimeout(resolve, 850));
+        await route.fulfill({ contentType: "application/javascript", body: "void 0;" });
+      });
+      await p.route("**/ananas/modules/work/index.html*", (r) =>
+        r.fulfill({
+          contentType: "text/html",
+          body: '<!doctype html><html><body><div id="wmount"></div></body></html>',
+        }),
+      );
+      await p.route("**/mooc-ans/work/doHomeWorkNew*", (r) =>
+        r.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><html><head><title>章节测验</title>${initialTabIdx === 0 ? '<script src="/slow-head.js"></script>' : ""}</head><body>
+            <h2>章节测验</h2><form id="form1"><div class="mark_sum">共 5 题</div><div id="qs"></div><button type="submit" id="sub4">提交</button></form>
+            <script>
+              const qs = document.getElementById('qs');
+              for (let i = 1; i <= 5; i++) {
+                const d = document.createElement('div');
+                d.className = 'TiMu';
+                d.innerHTML = '<div class="Zy_TItle">【单选题】测验题' + i + '</div><div class="stem_answer">' +
+                  ['A','B','C'].map((L) => '<div class="clearfix answerBg singleQ" data-value="' + L + '"><span class="num_option fl" data="' + L + '">' + L + '</span><div class="fl answer_p"><p>选项' + L + i + '</p></div></div>').join('') +
+                  '</div>';
+                const rows = Array.from(d.querySelectorAll('.answerBg'));
+                rows.forEach((row) => row.addEventListener('click', () => {
+                  rows.forEach((r) => { r.classList.remove('check_answer'); r.querySelector('.num_option').classList.remove('check_answer'); });
+                  row.classList.add('check_answer'); row.querySelector('.num_option').classList.add('check_answer');
+                }));
+                qs.appendChild(d);
+              }
+              document.getElementById('sub4').addEventListener('click', (e) => {
+                e.preventDefault();
+                window.top.record('submit-tab4');
+                window.top.__tab4Done = true;
+                setTimeout(() => {
+                  const icon = window.top.document.querySelector('#tab4Card .ans-job-icon');
+                  if (icon) icon.setAttribute('aria-label', '任务点已完成');
+                  window.top.__updateUnfinish?.();
+                }, 100);
+              });
+            </script></body></html>`,
+        }),
+      );
+      await p.route("**/ananas/modules/video/index.html", r => r.fulfill({
+        contentType: "text/html", body: "<video controls></video>",
+      }));
+      await p.route("**/ananas/modules/innerbook/index.html", r => r.fulfill({
+        contentType: "text/html", body: '<iframe class="ans-attach-online" src="https://resapi.chaoxing.com/innerurlNew"></iframe>',
+      }));
+      await p.route("https://resapi.chaoxing.com/**", r => r.fulfill({
+        contentType: "text/html", body: "Optional book",
+      }));
+      await p.route("**/mooc-ans/knowledge/cards?*", (r) => {
+        const u = new URL(r.request().url());
+        const t = u.searchParams.get("tab") || "0";
+        if (u.searchParams.has("num")) {
+          const num = u.searchParams.get("num");
+          const contents = num === "4"
+            ? '<div class="ans-attach-ct videoContainer"><iframe class="ans-insertvideo-online" src="/ananas/modules/video/index.html"></iframe></div>'.repeat(4)
+            : num === "5"
+              ? '<div class="ans-attach-ct"><iframe class="ans-book" src="/ananas/modules/innerbook/index.html"></iframe></div>'
+              : "课程思政正文";
+          return r.fulfill({contentType:"text/html",body:'<div class="ans-cc">' + contents + '</div>'});
+        }
+        return r.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><html><body><div class="ans-cc" data-tab="${t}">页签 ${Number(t) + 1} 纯文字参考资料</div></body></html>`,
+        });
+      });
+
+      await p.evaluate(({startIdx, optionalTabs}) => {
+        window.record = record;
+        window.__tab2Done = false;
+        window.__tab4Done = false;
+        window.__tab5Done = [false, false];
+        window.__tabSwitchHistory = [];
+        document.querySelector("#coursetree").innerHTML =
+          '<div id="cur21" class="posCatalog_select posCatalog_active"><span>2.1 课程绪论</span><input type=hidden class=jobUnfinishCount value=4></div>' +
+          '<div id="cur22" class="posCatalog_select"><span class=posCatalog_name onclick="record(\'next-chapter\')">2.2 下一节</span></div>';
+        const labels = ["学习目标", "PPT", "同课异构", "章节测试", "其他学习视频", "推荐书目", "课程思政"];
+        area.innerHTML =
+          '<ul class="prev_ul">' +
+          labels
+            .map(
+              (l, idx) =>
+                `<li class="${idx === startIdx ? "active" : ""}" data-tab-id="t21-${idx + 1}" data-idx="${idx}">${l}</li>`,
+            )
+            .join("") +
+          '</ul><div id="stage"></div>';
+        const updateUnfinish = () => {
+          const rem =
+            (window.__tab2Done ? 0 : 1) +
+            (window.__tab4Done ? 0 : 1) +
+            (window.__tab5Done[0] ? 0 : 1) +
+            (window.__tab5Done[1] ? 0 : 1);
+          document.querySelector(".jobUnfinishCount").value = String(rem);
+        };
+        window.__updateUnfinish = updateUnfinish;
+        const stage = document.getElementById("stage");
+        const renderTab = (idx) => {
+          window.__tabSwitchHistory.push(idx + 1);
+          document.querySelectorAll(".prev_ul li").forEach((li, i) => li.classList.toggle("active", i === idx));
+          if (optionalTabs && idx >= 4) {
+            window.__tab5Done = [true, true];
+            stage.innerHTML = `<iframe src="/mooc-ans/knowledge/cards?num=${idx}&knowledgeid=21&courseid=c1"></iframe>`;
+          } else if (idx === 1) {
+            // Tab 2: scrollable PPT doc inside standard .panView / documentElement
+            stage.innerHTML =
+              `<div class="ans-attach-ct" id="tab2Card"><span class="ans-job-icon ans-job-document" aria-label="${window.__tab2Done ? "任务点已完成" : "任务点未完成"}">doc</span>` +
+              `<iframe class="insertdoc-online-ppt" jobid="ppt21" style="width:320px;height:220px"></iframe></div>`;
+            const f = stage.querySelector("iframe");
+            const d = f.contentDocument;
+            d.body.innerHTML = '<div class="imglook" style="height:200px;overflow-y:auto"><div style="height:900px">PPT Slide</div></div>';
+            const box = d.querySelector(".imglook");
+            box.addEventListener("scroll", () => {
+              if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2 && !window.__tab2Done) {
+                window.__tab2Done = true;
+                record("doc-tab2");
+                setTimeout(() => {
+                  const ic = document.querySelector("#tab2Card .ans-job-icon");
+                  if (ic) ic.setAttribute("aria-label", "任务点已完成");
+                  updateUnfinish();
+                }, 80);
+              }
+            });
+          } else if (idx === 3) {
+            // Tab 4: 5-question quiz with delayed inner doHomeWorkNew mount (350ms)
+            stage.innerHTML =
+              `<div class="ans-attach-ct" id="tab4Card"><div class="ans-job-icon" aria-label="${window.__tab4Done ? "任务点已完成" : "任务点未完成"}">任务</div>` +
+              `<iframe id="wf4" src="/ananas/modules/work/index.html"></iframe></div>`;
+            const wf = document.getElementById("wf4");
+            wf.onload = () => {
+              setTimeout(() => {
+                if (!wf.isConnected) return;
+                const m = wf.contentDocument.getElementById("wmount");
+                if (m) m.innerHTML = '<iframe src="/mooc-ans/work/doHomeWorkNew?jobid=quiz21"></iframe>';
+              }, 350);
+            };
+          } else if (idx === 4) {
+            // Tab 5: Simulate Chaoxing overlapping transition + TWO video cards sharing duplicate wrapper id="ext-dup"
+            // Phase 1 (0..320ms): two loading video cards with duplicate wrapper id="ext-dup" and no jobid yet
+            stage.innerHTML =
+              '<div class="ans-attach-ct videoContainer" id="ext-dup"><div class="ans-job-icon ans-job-video" aria-label="任务点未完成">任务</div><iframe class="ans-insertvideo-online"></iframe></div>' +
+              '<div class="ans-attach-ct videoContainer" id="ext-dup"><div class="ans-job-icon ans-job-video" aria-label="任务点未完成">任务</div><iframe class="ans-insertvideo-online"></iframe></div>';
+            setTimeout(() => {
+              if (!document.querySelector(".prev_ul li[data-idx='4']").classList.contains("active")) return;
+              stage.innerHTML = [0, 1]
+                .map(
+                  (vi) =>
+                    `<div class="ans-attach-ct videoContainer" id="ext-dup" data-v="${vi}"><div class="ans-job-icon ans-job-video" aria-label="${window.__tab5Done[vi] ? "任务点已完成" : "任务点未完成"}">任务</div>` +
+                    `<iframe class="ans-insertvideo-online" jobid="vid21-${vi + 1}"></iframe></div>`,
+                )
+                .join("");
+              stage.querySelectorAll("iframe.ans-insertvideo-online").forEach((f, vi) => {
+                const d = f.contentDocument;
+                d.body.innerHTML = "<video class=vjs-tech width=200 height=100></video>";
+                const v = d.querySelector("video");
+                let paused = true, ended = false;
+                Object.defineProperties(v, {
+                  paused: { get: () => paused },
+                  ended: { get: () => ended },
+                  duration: { value: 10 },
+                  readyState: { value: 4 },
+                });
+                v.pause = () => { paused = true; };
+                v.play = async () => {
+                  record("vid5-" + (vi + 1));
+                  paused = false;
+                  setTimeout(() => {
+                    ended = true;
+                    v.dispatchEvent(new Event("ended"));
+                    window.__tab5Done[vi] = true;
+                    const ic = stage.querySelector(`[data-v="${vi}"] .ans-job-icon`);
+                    if (ic) ic.setAttribute("aria-label", "任务点已完成");
+                    updateUnfinish();
+                  }, 100);
+                };
+              });
+            }, 320);
+          } else {
+            // Text-only tabs (1, 3, 6, 7)
+            stage.innerHTML = `<iframe src="/mooc-ans/knowledge/cards?tab=${idx}"></iframe>`;
+          }
+          updateUnfinish();
+        };
+        document.querySelectorAll(".prev_ul li").forEach((li, idx) => {
+          li.addEventListener("click", () => renderTab(idx));
+        });
+        window.answer = { selected: ["o2"], uncertain: false };
+        renderTab(startIdx);
+      }, {startIdx:initialTabIdx, optionalTabs});
+      await p.waitForTimeout(450);
+      return () => headLoads;
+    };
+
+    // 4a. Start directly from Tab 4: solves 5 Qs before videos and doc, submits once, advances chapter!
+    await setup7Tab(3, "auto");
+    await start("auto");
+    await wait("等待新章节标识", 14000);
+    const res4a = await ev(() => ({
+      trace: [...trace],
+      calls: calls.length,
+      switches: [...window.__tabSwitchHistory],
+    }));
+    const log4a = await p.locator("#log").textContent();
+    assert.deepEqual(res4a.trace, ["submit-tab4", "vid5-1", "vid5-2", "doc-tab2", "next-chapter"]);
+    assert.equal(res4a.calls, 5, "all 5 questions solved once on the first visit to Tab 4");
+    assert.doesNotMatch(log4a, /60 秒无人处理将暂跳本节/, "normal Tab 4->5 transition must NOT spam 60s defer");
+    assert.doesNotMatch(log4a, /任务标识重复/, "duplicate wrapper id on loading cards must NOT false-trigger duplicate task ID");
+
+    // 4b. Start from Tab 1 sequentially: finishes doc on Tab 2, submits quiz on Tab 4 before Tab 5 videos!
+    const headLoads = await setup7Tab(0, "auto");
+    await start("auto");
+    await wait("等待新章节标识", 14000);
+    const res4b = await ev(() => ({ trace: [...trace], calls: calls.length }));
+    assert.deepEqual(res4b.trace, ["doc-tab2", "submit-tab4", "vid5-1", "vid5-2", "next-chapter"]);
+    assert.equal(res4b.calls, 5);
+    assert.ok(headLoads() === 1);
+    assert.doesNotMatch(await p.locator("#log").textContent(), /无法使用标签页存储/);
+
+    // Optional resources in tabs 5–7 follow the completed quiz.
+    await setup7Tab(0, "auto", true);
+    await start("auto");
+    await wait("等待新章节标识", 14000);
+    assert.deepEqual(await ev(() => [...trace]), ["doc-tab2", "submit-tab4", "next-chapter"]);
+    assert.deepEqual(await ev(() => window.__tabSwitchHistory), [1,2,3,4,5,6,7]);
+    const optionalLog = await p.locator("#log").textContent();
+    for (const tab of [6,7])
+      assert.ok(optionalLog.includes("本页无任务点，切换至页签 " + tab));
+
+    // 4c. Manual mode stays on Tab 4: never requests API or submits
+    await setup7Tab(3, "manual");
+    await start("manual");
+    await wait("请手动完成章节测验", 12000);
+    assert.equal(await ev(() => calls.length), 0);
+    assert.deepEqual(await ev(() => window.__tabSwitchHistory), [4]);
+    assert.ok(!(await ev(() => trace.includes("submit-tab4"))));
+  });
+
+  await test("MultiTabQuiz: 5. genuine blocked frame on Tab 5 defers after 60s simulated clock and preserves pending Tab 4 quiz", async () => {
+    await open("quiz&cpi=mtq5");
+    await useDeferredOrder();
+    await p.route("**/ananas/modules/work/index.html*", (r) =>
+      r.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html><body><iframe src="/mooc-ans/work/doHomeWorkNew?jobid=quizDefer"></iframe></body></html>',
+      }),
+    );
+    await p.route("**/mooc-ans/work/doHomeWorkNew*", (r) =>
+      r.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html><head><title>章节测验</title></head><body><h2>章节测验</h2><form id="form1"><div class="mark_sum">共 1 题</div><div class="TiMu"><div class="Zy_TItle">【单选题】暂跳保留测验</div><ul><li><label><input type="radio" name="qd">甲</label></li><li><label><input type="radio" name="qd">乙</label></li></ul></div><button type="submit">提交</button></form></body></html>',
+      }),
+    );
+    await ev(() => {
+      window.shift = 0;
+      const clock = Date.now;
+      Date.now = () => clock() + window.shift;
+      area.innerHTML =
+        '<ul class="prev_ul">' +
+        '<li class="active" data-tab-id="td1">章节测试</li>' +
+        '<li data-tab-id="td2">阻塞视频页</li>' +
+        '</ul><div id="stage"></div>';
+      const stage = document.getElementById("stage");
+      const showTab = (idx) => {
+        document.querySelectorAll(".prev_ul li").forEach((li, i) => li.classList.toggle("active", i === idx));
+        if (idx === 0) {
+          stage.innerHTML =
+            '<div class="ans-attach-ct"><div class="ans-job-icon" aria-label="任务点未完成">任务</div><iframe src="/ananas/modules/work/index.html"></iframe></div>';
+        } else {
+          // Genuinely permanently blocked cross-origin/sandboxed required iframe
+          stage.innerHTML = '<iframe sandbox="" srcdoc="blocked"></iframe>';
+        }
+      };
+      document.querySelectorAll(".prev_ul li").forEach((li, idx) => li.addEventListener("click", () => showTab(idx)));
+      showTab(0);
+    });
+    await p.waitForTimeout(350);
+    await start("auto");
+    // Should first wait cleanly in tab-load state without premature 60s defer spam
+    await wait("等待目标页签 2 加载", 5000);
+    assert.doesNotMatch(await p.locator("#log").textContent(), /60 秒无人处理将暂跳本节/);
+    // Advance past 12s tab settle window -> enters 60s defer countdown
+    await ev(() => { window.shift = 13000; });
+    await wait("无人处理", 5000);
+    // Advance past 60s total defer window -> defers chapter once, preserves Tab 1 quiz location in summary, never claims full course done
+    await ev(() => { window.shift = 75000; });
+    await wait("完成 ·", 7000);
+    assert.deepEqual(await ev(() => trace), ["next", "v3", "donev3"]);
+    const summary = await p.locator("#summary").textContent();
+    assert.match(summary, /第 1 节暂跳/);
+    assert.match(summary, /页签 1/);
+    assert.doesNotMatch(await p.locator("#note").textContent(), /全课已完成/);
+  });
+
+  await test("MultiTabQuiz: 6. R1-R3 real .Zy_ulTop li[role=radio] without aria-checked, ARIA/hidden conflicts, delayed update, roleBadge & pre-confirm change", async () => {
+    const buildSiteFixture = async (cfg) => {
+      await open("quiz&cpi=mtq6");
+      await p.evaluate((cfg) => {
+        document.querySelector("[data-chapter-id=b]").remove();
+        area.innerHTML =
+          '<div class="ans-job" id="r13"><form class="chapter-practice" data-total="2"><button type="submit" id="sub13">提交</button></form></div>';
+        const form = area.querySelector("form");
+        window.sent13 = [];
+        window.answer = { selected: ["o2"], uncertain: false };
+        for (let i = 1; i <= 2; i++) {
+          const b = document.createElement("div");
+          b.className = "TiMu newTiMu";
+          b.innerHTML =
+            `<div class="Zy_TItle">【单选题】R13合成题${i}</div><ul class="Zy_ulTop"></ul>` +
+            `<input type="hidden" name="answer${i}" value="${cfg.initHidden || ""}">` +
+            `<input type="hidden" name="answertype${i}" value="0">`;
+          const field = b.querySelector(`input[name="answer${i}"]`);
+          for (const L of ["A", "B", "C"]) {
+            const li = document.createElement("li");
+            li.setAttribute("qid", String(i));
+            li.setAttribute("qtype", "0");
+            li.innerHTML = `<div><span class="num_option" data="${L}">${L}</span></div><a class="after">完整正文${i}${L}</a>`;
+            const badge = li.querySelector("span");
+            const roleEl = cfg.roleOnBadge ? badge : li;
+            roleEl.setAttribute("role", "radio");
+            roleEl.setAttribute("aria-label", L);
+            if (cfg.withAria) roleEl.setAttribute("aria-checked", "false");
+            li.onclick = () => {
+              li.classList.add("check_answer");
+              badge.classList.add("check_answer");
+              const applySync = () => {
+                if (!cfg.skipHidden) field.value = L;
+                if (cfg.withAria && !cfg.keepAriaFalse)
+                  roleEl.setAttribute("aria-checked", "true");
+              };
+              if (cfg.delayMs) setTimeout(applySync, cfg.delayMs);
+              else applySync();
+            };
+            b.querySelector("ul").append(li);
+          }
+          form.insertBefore(b, form.querySelector("button"));
+        }
+        form.querySelector("button").onclick = (e) => {
+          e.preventDefault();
+          if (cfg.confirmDialogMutate) {
+            const box = document.createElement("div");
+            box.setAttribute("role", "dialog");
+            box.innerHTML = '<p>确认提交？</p><button id="dlgOk">确定</button><button id="dlgCancel">取消</button>';
+            document.body.append(box);
+            // Mutate hidden field before confirmation click -> must abort confirm!
+            form.querySelector('input[name="answer1"]').value = "A";
+            box.querySelector("#dlgOk").onclick = () => {
+              window.sent13.push("confirmed");
+              box.remove();
+            };
+            return;
+          }
+          window.sent13.push(
+            [...new FormData(form)]
+              .filter(([k]) => /^answer\d+$/.test(k))
+              .map(([, v]) => v),
+          );
+          setTimeout(() => area.querySelector("#r13").classList.add("ans-job-finished"), 80);
+        };
+      }, cfg);
+    };
+
+    // 6a. Real Chaoxing li[role=radio] without aria-checked + delayed 90ms hidden field sync -> succeeds & submits ["B","B"]
+    await buildSiteFixture({ delayMs: 90 });
+    await start("auto");
+    await wait("完成 ·", 7000);
+    assert.deepEqual(await ev(() => window.sent13), [["B", "B"]]);
+
+    // 6b. role on badge (.num_option) still extracts full sibling .after text and submits
+    await buildSiteFixture({ roleOnBadge: true, withAria: true });
+    await start("auto");
+    await wait("完成 ·", 7000);
+    assert.deepEqual(await ev(() => window.sent13), [["B", "B"]]);
+    assert.equal(
+      await ev(() => calls.every((q) => q.options.every((o) => o.text.includes("完整正文")))),
+      true,
+    );
+
+    // 6c. aria-checked stays false despite .check_answer -> blocked, zero submit
+    await buildSiteFixture({ withAria: true, keepAriaFalse: true });
+    await start("auto");
+    await wait(/冲突|回读|不一致/, 5000);
+    assert.deepEqual(await ev(() => window.sent13), []);
+
+    // 6d. hidden answer field stays empty -> blocked, zero submit
+    await buildSiteFixture({ skipHidden: true });
+    await start("auto");
+    await wait(/不一致|回读/, 5000);
+    assert.deepEqual(await ev(() => window.sent13), []);
+
+    // 6e. hidden answer field pre-filled with "A" while UI unselected -> conflict, zero submit, preserves "A"
+    await buildSiteFixture({ initHidden: "A", skipHidden: true });
+    await start("auto");
+    await wait(/不一致|冲突/, 5000);
+    assert.deepEqual(await ev(() => window.sent13), []);
+    assert.equal(await ev(() => document.querySelector('input[name="answer1"]').value), "A");
+
+    // 6f. hidden answer mutates during confirm dialog -> confirmation aborted, zero confirm
+    await buildSiteFixture({ confirmDialogMutate: true });
+    await start("auto");
+    await wait(/不一致|已变化|核实/, 6000);
+    assert.deepEqual(await ev(() => window.sent13), []);
+  });
+
+  await test("MultiTabQuiz: 7. R10 qid/name/id conflict, cross-question duplicate key, no-qid fallback & dynamic field swap", async () => {
+    const setupR10 = async (variant) => {
+      await open("quiz&cpi=r10_" + variant);
+      await p.evaluate((variant) => {
+        document.querySelector("[data-chapter-id=b]").remove();
+        area.innerHTML =
+          '<div class="ans-job" id="r10"><form class="chapter-practice" data-total="3"><button type="submit">提交</button></form></div>';
+        const form = area.querySelector("form");
+        window.sentR10 = [];
+        window.answer = { selected: ["o2"], uncertain: false };
+        for (let i = 1; i <= 3; i++) {
+          const b = document.createElement("div");
+          b.className = "TiMu newTiMu";
+          const fieldAttr =
+            variant === "wrongOne" && i === 2
+              ? 'name="answer999"'
+              : variant === "dupNoQid"
+                ? 'name="answer_dup"'
+                : variant === "idConflict" && i === 2
+                  ? 'name="answer999" id="answer2"'
+                  : 'name="answer' + i + '"';
+          b.innerHTML =
+            '<div class="Zy_TItle">【单选题】R10模拟题' +
+            i +
+            '</div><ul class="Zy_ulTop"></ul><input type="hidden" ' +
+            fieldAttr +
+            ' value=""><input type="hidden" name="answertype' +
+            i +
+            '" value="0">';
+          const field = b.querySelector("input");
+          if (i === 2) {
+            if (variant === "disabled") field.disabled = true;
+            if (variant === "foreign") field.setAttribute("form", "other");
+            if (variant === "idOnly") {
+              field.id = field.name;
+              field.removeAttribute("name");
+            }
+          }
+          for (const letter of ["A", "B"]) {
+            const li = document.createElement("li");
+            if (variant !== "noQidOk" && variant !== "dupNoQid") {
+              li.setAttribute("qid", String(i));
+            }
+            li.setAttribute("role", "radio");
+            li.innerHTML =
+              '<div><span class="num_option" data="' +
+              letter +
+              '">' +
+              letter +
+              '</span></div><a class="after">正文' +
+              i +
+              letter +
+              "</a>";
+            const badge = li.querySelector("span");
+            li.onclick = () => {
+              b.querySelectorAll("li").forEach((x) => {
+                x.classList.remove("check_answer");
+                x.querySelector("span")?.classList.remove("check_answer");
+              });
+              li.classList.add("check_answer");
+              badge.classList.add("check_answer");
+              field.value = letter;
+              if (variant === "lateDisabled" && i === 2) field.disabled = true;
+              if (variant === "dynamicSwap" && i === 3) {
+                setTimeout(() => {
+                  const f2 = form.querySelector('input[name="answer2"]');
+                  if (f2) f2.setAttribute("name", "answer999");
+                }, 80);
+              }
+            };
+            b.querySelector("ul").append(li);
+          }
+          form.insertBefore(b, form.querySelector("button"));
+        }
+        form.querySelector("button").onclick = (e) => {
+          e.preventDefault();
+          window.sentR10.push([...new FormData(form)].filter(([k]) => /^answer(?!type)/.test(k)));
+        };
+      }, variant);
+    };
+
+    // 7a. qid=2 with name=answer999 -> rejected with question number, zero requests & zero submit
+    await setupR10("wrongOne");
+    await start("auto");
+    await wait("第 2 题答案隐藏字段 name（answer999）与题号 qid（2）不匹配");
+    assert.deepEqual(await ev(() => window.sentR10), []);
+    assert.equal(await ev(() => calls.length), 0);
+
+    // 7b. No-qid cross-question duplicate form key -> rejected, zero submit
+    await setupR10("dupNoQid");
+    await start("auto");
+    await wait("表单提交键 answer_dup 存在重复字段");
+    assert.deepEqual(await ev(() => window.sentR10), []);
+
+    // 7c. id=answer2 & name=answer999 conflict -> rejected, zero submit
+    await setupR10("idConflict");
+    await start("auto");
+    await wait("第 2 题答案隐藏字段 name（answer999）与 id（answer2）冲突");
+    assert.deepEqual(await ev(() => window.sentR10), []);
+
+    for (const variant of ["disabled", "foreign", "idOnly", "lateDisabled"]) {
+      await setupR10(variant);
+      await start("auto");
+      await wait(/无法随当前表单提交|发生变化/);
+      assert.deepEqual(await ev(() => window.sentR10), []);
+      if (variant !== "lateDisabled") assert.equal(await ev(() => calls.length), 0);
+    }
+
+    // 7d. No-qid valid unique hidden fields compatibility -> submits once with all 3 keys
+    await setupR10("noQidOk");
+    await start("auto");
+    await wait("已点击提交");
+    assert.deepEqual(await ev(() => window.sentR10), [
+      [
+        ["answer1", "B"],
+        ["answer2", "B"],
+        ["answer3", "B"],
+      ],
+    ]);
+
+    // 7e. Dynamic field name swap after fill before submit -> blocked, zero submit
+    await setupR10("dynamicSwap");
+    await start("auto");
+    await wait(/不匹配|发生变化/);
+    assert.deepEqual(await ev(() => window.sentR10), []);
+  });
+
+  // Helper to synthesize valid 4x4 RGB PNG buffers with distinct pixel contents (no external assets)
+  function makeTestPng(r, g, b) {
+    const crc32 = (buf) => {
+      let c = 0xffffffff;
+      for (const byte of buf) {
+        c ^= byte;
+        for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      const t = Buffer.from(type, "ascii");
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+      return Buffer.concat([len, t, data, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(4, 0);
+    ihdr.writeUInt32BE(4, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // RGB
+    const rawRows = [];
+    for (let y = 0; y < 4; y++) {
+      rawRows.push(0); // filter none
+      for (let x = 0; x < 4; x++) {
+        rawRows.push((r + x * 7) & 255, (g + y * 11) & 255, b & 255);
+      }
+    }
+    const idat = deflateSync(Buffer.from(rawRows));
+    const png = Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      chunk("IHDR", ihdr),
+      chunk("IDAT", idat),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+    return {
+      bytes: png,
+      dataUrl: "data:image/png;base64," + png.toString("base64"),
+    };
+  }
+
+  await test("VisionQuiz: 1. 7-tab 5-question (Q4 5-image no-alt) OFF stops at Q4; ON sends 5 images in 1 request, solves 5 distinct answers, submits once & sanitizes", async () => {
+    const imgs = [
+      makeTestPng(220, 20, 20), // stem
+      makeTestPng(20, 200, 20), // o1
+      makeTestPng(20, 20, 220), // o2
+      makeTestPng(220, 200, 20), // o3
+      makeTestPng(180, 40, 200), // o4
+    ];
+    const setupVision7Tab = async ({
+      query = "quiz&cpi=visUserA",
+      courseId = "c1",
+      memDb = new Map(),
+      enableVision = false,
+      startTab = 3,
+    } = {}) => {
+      await open(query);
+      const cdn = "https://p.ananas.chaoxing.com";
+      const urls = imgs.map((_, i) => cdn + "/star3/origin/" + String(i).padStart(32, "0") + ".png");
+      await p.route(cdn + "/**", async route => {
+        const req = route.request();
+        const idx = urls.indexOf(req.url());
+        const headers = { "Access-Control-Allow-Origin": "*" };
+        if (idx < 0) return route.abort();
+        return route.fulfill({contentType:"image/png",headers,body:imgs[idx].bytes});
+      });
+      await p.route("**/ananas/modules/work/index.html*", (r) =>
+        r.fulfill({
+          contentType: "text/html",
+          body: '<!doctype html><html><body><div id="wmount"></div></body></html>',
+        }),
+      );
+      await p.route("**/mooc-ans/work/doHomeWorkNew*", (r) =>
+        r.fulfill({
+          contentType: "text/html",
+          body: `<!doctype html><html><head><title>章节测验</title></head><body>
+            <h2>章节测验</h2><form id="form1"><div class="mark_sum">共 5 题</div><div id="qs"></div><button type="submit" id="subV">提交</button></form>
+            <script>
+              const IMGS = ${JSON.stringify(urls)};
+              const qs = document.getElementById('qs');
+              for (let i = 1; i <= 5; i++) {
+                const isImgQ = i === 4;
+                const d = document.createElement('div');
+                d.className = 'TiMu newTiMu';
+                d.innerHTML =
+                  '<div class="Zy_TItle">【单选题】' +
+                  (isImgQ ? '第4题看图作答<img alt="" width="24" height="24" src="' + IMGS[0] + '">' : '纯文字题目' + i + '（含π与∞）') +
+                  '</div><ul class="Zy_ulTop w-top fl" aria-hidden="true">' +
+                  ['A','B','C','D'].map((L, oi) =>
+                    '<li role="radio" tabindex="0" aria-label="' + L + '" qid="' + i + '" qtype="0">' +
+                    '<div><span class="num_option" data="' + L + '">' + L + '</span></div>' +
+                    '<a class="fl after">' +
+                    (isImgQ ? '<p><img alt="" width="24" height="24" src="' + IMGS[oi + 1] + '"></p>' : '文字选项' + i + L) +
+                    '</a></li>'
+                  ).join('') +
+                  '</ul><input type="hidden" name="answer' + i + '" value=""><input type="hidden" name="answertype' + i + '" value="0">';
+                const rows = Array.from(d.querySelectorAll('li'));
+                const field = d.querySelector('input[name="answer' + i + '"]');
+                rows.forEach((row) => row.addEventListener('click', () => {
+                  rows.forEach((r) => { r.classList.remove('check_answer'); r.querySelector('.num_option').classList.remove('check_answer'); });
+                  row.classList.add('check_answer');
+                  row.querySelector('.num_option').classList.add('check_answer');
+                  field.value = row.querySelector('.num_option').getAttribute('data');
+                }));
+                qs.appendChild(d);
+              }
+              document.getElementById('subV').addEventListener('click', (e) => {
+                e.preventDefault();
+                const vals = [...new FormData(document.getElementById('form1'))]
+                  .filter(([k]) => /^answer\\d+$/.test(k))
+                  .map(([, v]) => v);
+                window.top.__visionSubmitted.push(vals);
+                window.top.record('submit-tab4');
+                window.top.__tab4Done = true;
+                setTimeout(() => {
+                  const icon = window.top.document.querySelector('#tab4Card .ans-job-icon');
+                  if (icon) icon.setAttribute('aria-label', '任务点已完成');
+                  window.top.__updateUnfinish?.();
+                }, 90);
+              });
+            </script></body></html>`,
+        }),
+      );
+      await p.route("**/mooc-ans/knowledge/cards?*", (r) =>
+        r.fulfill({
+          contentType: "text/html",
+          body: '<!doctype html><html><body><div class="ans-cc">参考文字页签</div></body></html>',
+        }),
+      );
+      await p.exposeFunction("__visGet", (k, fb) => (memDb.has(k) ? memDb.get(k) : fb));
+      await p.exposeFunction("__visSet", (k, v) => {
+        if (v == null) memDb.delete(k);
+        else memDb.set(k, v);
+      });
+      await p.evaluate(
+        ({ cid, startIdx }) => {
+          document.getElementById("courseId").value = cid;
+          window.record = record;
+          window.__visionSubmitted = [];
+          window.__rawBodies = [];
+          window.__tab2Done = false;
+          window.__tab4Done = false;
+          window.__tab5Done = [false, false];
+          GM.getValue = (k, fb) => window.__visGet(k, fb);
+          GM.setValue = (k, v) => window.__visSet(k, v);
+          const expected = { q1: ["o1"], q2: ["o3"], q3: ["o4"], q4: ["o2"], q5: ["o1"] };
+          GM.xmlHttpRequest = (o) => {
+            const parsed = JSON.parse(o.data);
+            window.__rawBodies.push(parsed);
+            const userContent = parsed.messages[1].content;
+            let qid = "q1";
+            if (typeof userContent === "string") {
+              qid = JSON.parse(userContent).id;
+            } else if (Array.isArray(userContent)) {
+              const header = userContent.find((b) => b.type === "text")?.text || "";
+              qid = header.match(/题号:\s*(q\d+)/)?.[1] || "q4";
+            }
+            const resp = {
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: {
+                    content: JSON.stringify({
+                      id: qid,
+                      selected: expected[qid],
+                      uncertain: false,
+                      explanation: "mock-" + qid,
+                    }),
+                  },
+                },
+              ],
+              usage: {
+                prompt_tokens: Array.isArray(userContent) ? 620 : 120,
+                completion_tokens: 30,
+                total_tokens: Array.isArray(userContent) ? 650 : 150,
+              },
+            };
+            setTimeout(() => o.onload({ status: 200, responseText: JSON.stringify(resp) }), 12);
+            return { abort() {} };
+          };
+          document.querySelector("#coursetree").innerHTML =
+            '<div id="cur21" class="posCatalog_select posCatalog_active"><span>2.1 课程绪论</span><input type=hidden class=jobUnfinishCount value=4></div>' +
+            '<div id="cur22" class="posCatalog_select"><span class=posCatalog_name onclick="record(\'next-chapter\')">2.2 下一节</span></div>';
+          const labels = ["学习目标", "PPT", "同课异构", "章节测试", "其他学习视频", "推荐书目", "课程思政"];
+          area.innerHTML =
+            '<ul class="prev_ul">' +
+            labels.map((l, idx) => `<li class="${idx === startIdx ? "active" : ""}" data-tab-id="tv-${idx + 1}" data-idx="${idx}">${l}</li>`).join("") +
+            '</ul><div id="stage"></div>';
+          const updateUnfinish = () => {
+            const rem =
+              (window.__tab2Done ? 0 : 1) +
+              (window.__tab4Done ? 0 : 1) +
+              (window.__tab5Done[0] ? 0 : 1) +
+              (window.__tab5Done[1] ? 0 : 1);
+            document.querySelector(".jobUnfinishCount").value = String(rem);
+          };
+          window.__updateUnfinish = updateUnfinish;
+          const stage = document.getElementById("stage");
+          const renderTab = (idx) => {
+            document.querySelectorAll(".prev_ul li").forEach((li, i) => li.classList.toggle("active", i === idx));
+            if (idx === 1) {
+              stage.innerHTML =
+                `<div class="ans-attach-ct" id="tab2Card"><span class="ans-job-icon ans-job-document" aria-label="${window.__tab2Done ? "任务点已完成" : "任务点未完成"}">doc</span>` +
+                `<iframe class="insertdoc-online-ppt" jobid="pptv" style="width:320px;height:220px"></iframe></div>`;
+              const d = stage.querySelector("iframe").contentDocument;
+              d.body.innerHTML = '<div class="imglook" style="height:200px;overflow-y:auto"><div style="height:900px">PPT</div></div>';
+              const box = d.querySelector(".imglook");
+              box.addEventListener("scroll", () => {
+                if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2 && !window.__tab2Done) {
+                  window.__tab2Done = true;
+                  record("doc-tab2");
+                  setTimeout(() => {
+                    document.querySelector("#tab2Card .ans-job-icon")?.setAttribute("aria-label", "任务点已完成");
+                    updateUnfinish();
+                  }, 60);
+                }
+              });
+            } else if (idx === 3) {
+              stage.innerHTML =
+                `<div class="ans-attach-ct" id="tab4Card"><div class="ans-job-icon" aria-label="${window.__tab4Done ? "任务点已完成" : "任务点未完成"}">任务</div>` +
+                `<iframe id="wfv" src="/ananas/modules/work/index.html"></iframe></div>`;
+              const wf = document.getElementById("wfv");
+              wf.onload = () => {
+                const m = wf.contentDocument.getElementById("wmount");
+                if (m) m.innerHTML = '<iframe src="/mooc-ans/work/doHomeWorkNew?jobid=qv21"></iframe>';
+              };
+            } else if (idx === 4) {
+              stage.innerHTML = [0, 1]
+                .map(
+                  (vi) =>
+                    `<div class="ans-attach-ct videoContainer" data-v="${vi}"><div class="ans-job-icon ans-job-video" aria-label="${window.__tab5Done[vi] ? "任务点已完成" : "任务点未完成"}">任务</div>` +
+                    `<iframe class="ans-insertvideo-online" jobid="vv-${vi + 1}"></iframe></div>`,
+                )
+                .join("");
+              stage.querySelectorAll("iframe").forEach((f, vi) => {
+                const d = f.contentDocument;
+                d.body.innerHTML = "<video class=vjs-tech width=200 height=100></video>";
+                const v = d.querySelector("video");
+                let paused = true, ended = false;
+                Object.defineProperties(v, {
+                  paused: { get: () => paused },
+                  ended: { get: () => ended },
+                  duration: { value: 10 },
+                  readyState: { value: 4 },
+                });
+                v.pause = () => { paused = true; };
+                v.play = async () => {
+                  record("vid5-" + (vi + 1));
+                  paused = false;
+                  setTimeout(() => {
+                    ended = true;
+                    v.dispatchEvent(new Event("ended"));
+                    window.__tab5Done[vi] = true;
+                    stage.querySelector(`[data-v="${vi}"] .ans-job-icon`)?.setAttribute("aria-label", "任务点已完成");
+                    updateUnfinish();
+                  }, 80);
+                };
+              });
+            } else {
+              stage.innerHTML = `<iframe src="/mooc-ans/knowledge/cards?tab=${idx}"></iframe>`;
+            }
+            updateUnfinish();
+          };
+          document.querySelectorAll(".prev_ul li").forEach((li, idx) => li.addEventListener("click", () => renderTab(idx)));
+          renderTab(startIdx);
+        },
+        { cid: courseId, startIdx: startTab },
+      );
+      await p.waitForTimeout(350);
+      if (enableVision) {
+        await p.locator("summary").first().click();
+        assert.equal(await p.locator("#visionEnabled").isChecked(), false, "vision toggle must default OFF");
+        await p.locator("#visionEnabled").check();
+        assert.equal(await p.locator("#visionEnabled").isChecked(), true);
+        // Enabling vision must NEVER auto-enable AI or auto-submit
+        assert.equal(await p.locator("#mode").inputValue(), "manual");
+      }
+    };
+
+    // 1a. Default Vision OFF: stops accurately at Q4 with zero uploads & zero submit
+    const sharedDb = new Map();
+    await setupVision7Tab({ memDb: sharedDb, enableVision: false });
+    await click("diag");
+    const diagOff = await p.locator("#info").textContent();
+    assert.match(diagOff, /第 4 题含图片/);
+    assert.equal(await ev(() => window.__rawBodies.length), 0);
+    await start("auto");
+    await wait("第 4 题含图片", 14000);
+    assert.equal(await ev(() => window.__rawBodies.length), 0, "Vision OFF must send 0 API calls when Q4 blocks extraction");
+    assert.deepEqual(await ev(() => window.__visionSubmitted), []);
+
+    // 1b. Vision ON: diag scans structure without uploading; 7-tab sequential Tab 4 -> Q4 sends 5 images in 1 request -> submits 5 distinct answers -> advances!
+    await setupVision7Tab({ memDb: sharedDb, enableVision: true });
+    await click("diag");
+    const diagOn = await p.locator("#info").textContent();
+    assert.match(diagOn, /可解析 5 题/);
+    assert.match(diagOn, /含图片题 1 题 \/ 5 图/);
+    assert.equal(await ev(() => window.__rawBodies.length), 0, "diag must never upload images");
+
+    await p.locator("#key").fill("sk-vision-test-111122223333aaaa");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("等待新章节标识", 16000);
+
+    const out = await ev(() => ({
+      trace: [...trace],
+      submitted: window.__visionSubmitted,
+      bodies: window.__rawBodies,
+    }));
+    assert.deepEqual(out.trace, ["submit-tab4", "vid5-1", "vid5-2", "doc-tab2", "next-chapter"]);
+    assert.deepEqual(out.submitted, [["A", "C", "D", "B", "A"]]);
+    assert.equal(out.bodies.length, 5, "5 questions -> 5 total requests (Q4 5 images in 1 request)");
+    // Verify Q1, Q2, Q3, Q5 stayed pure text string content
+    for (const idx of [0, 1, 2, 4]) {
+      assert.equal(typeof out.bodies[idx].messages[1].content, "string");
+    }
+    // Verify Q4 multimodal request payload order & exact image base64 bytes
+    const q4Req = out.bodies[3];
+    assert.equal(q4Req.model, "deepseek-flash");
+    assert.ok(Array.isArray(q4Req.messages[1].content));
+    const q4ImgBlocks = q4Req.messages[1].content.filter((b) => b.type === "image_url");
+    assert.equal(q4ImgBlocks.length, 5, "Q4 must send all 5 images in ONE request");
+    assert.deepEqual(
+      q4ImgBlocks.map((b) => b.image_url.url),
+      imgs.map((x) => x.dataUrl),
+      "Q4 images must match exact stem + o1..o4 order and bytes",
+    );
+    // Verify stats & sanitization
+    const statsText = await p.locator("#apiStats").textContent();
+    assert.match(statsText, /图片题 1 题\/5 图/);
+    assert.match(statsText, /图像请求 1 次/);
+    assert.match(statsText, /Token 1250/); // 4*150 + 650 = 1250 (no double counting!)
+    const [dl] = await Promise.all([p.waitForEvent("download"), click("export")]);
+    const diagFile = readFileSync(await dl.path(), "utf8");
+    assert.doesNotMatch(diagFile, /data:image\/|sk-vision-test|纯文字题目|第4题看图作答|Authorization/i);
+    assert.doesNotMatch(await ev(() => JSON.stringify(sessionStorage)), /data:image\/|sk-vision-test/);
+
+    // 1c. Per-user & per-course isolation: userB on c1 and userA on c2 do NOT inherit userA's c1 vision toggle!
+    await setupVision7Tab({ query: "quiz&cpi=visUserB", courseId: "c1", memDb: sharedDb, enableVision: false });
+    await p.locator("summary").first().click();
+    assert.equal(await p.locator("#visionEnabled").isChecked(), false, "userB must NOT inherit userA vision setting");
+    await setupVision7Tab({ query: "quiz&cpi=visUserA", courseId: "c2", memDb: sharedDb, enableVision: false });
+    await p.locator("summary").first().click();
+    assert.equal(await p.locator("#visionEnabled").isChecked(), false, "course c2 must NOT inherit course c1 vision setting");
+  });
+
+  await test("VisionQuiz: 2. mixed text+image+math, decorative img ignored, same-origin HTTP image fetch, model mismatch & HTTP 400/413 deterministic stop", async () => {
+    const stemPng = makeTestPng(10, 120, 210);
+    const optPng1 = makeTestPng(90, 210, 40);
+    const optPng2 = makeTestPng(210, 80, 90);
+    await open("quiz&cpi=vis2");
+    await p.route("https://mooc1.chaoxing.com/mock-assets/stem.png*", (r) =>
+      r.fulfill({ status: 200, contentType: "image/png", body: stemPng.bytes }),
+    );
+    await p.route("https://mooc1.chaoxing.com/mock-assets/opt1.png*", (r) =>
+      r.fulfill({ status: 200, contentType: "image/png", body: optPng1.bytes }),
+    );
+    await p.route("https://mooc1.chaoxing.com/mock-assets/opt2.png*", (r) =>
+      r.fulfill({ status: 200, contentType: "image/png", body: optPng2.bytes }),
+    );
+    await ev(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="mixq"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】混合题含π与e<sup>-t</sup><img aria-hidden="true" src="/mock-assets/stem.png" width="8" height="8"><img alt="" src="/mock-assets/stem.png?token=SECRET_TOK" width="20" height="20">后缀∞</div>' +
+        '<ul class="Zy_ulTop">' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after">甲x<sub>0</sub><img alt="" src="/mock-assets/opt1.png" width="20" height="20"></a></li>' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after">乙<img alt="" src="/mock-assets/opt2.png" width="20" height="20"></a></li>' +
+        '</ul><input type="hidden" name="answer1" value=""><input type="hidden" name="answertype1" value="0"></div>' +
+        '<button type="submit">提交</button></form></div>';
+      const field = document.querySelector('input[name="answer1"]');
+      document.querySelectorAll(".Zy_ulTop li").forEach((li) =>
+        li.addEventListener("click", () => {
+          document.querySelectorAll(".Zy_ulTop li").forEach((x) => x.classList.remove("check_answer"));
+          li.classList.add("check_answer");
+          field.value = li.querySelector(".num_option").getAttribute("data");
+        }),
+      );
+      window.__visBodies = [];
+      window.__visStatus = 200;
+      GM.xmlHttpRequest = (o) => {
+        window.__visBodies.push(JSON.parse(o.data));
+        const st = window.__visStatus;
+        setTimeout(
+          () =>
+            o.onload({
+              status: st,
+              responseText:
+                st === 200
+                  ? JSON.stringify({
+                      choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o2"], uncertain: false }) } }],
+                      usage: { prompt_tokens: 300, completion_tokens: 20, total_tokens: 320 },
+                    })
+                  : '{"error":"bad_request"}',
+            }),
+          10,
+        );
+        return { abort() {} };
+      };
+    });
+    await p.waitForTimeout(150);
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.locator("#key").fill("sk-vision-mix-111122223333");
+    await p.locator("#mode").selectOption("fill");
+
+    // 2a. Text-only model deepseek-chat must fail before network (no silent image drop!)
+    await p.locator("#model").fill("deepseek-chat");
+    await click("go");
+    await wait("不支持图片题识别");
+    assert.equal(await ev(() => window.__visBodies.length), 0);
+
+    // 2b. HTTP 413 deterministic error must NOT retry (only 1 request!)
+    await p.locator("#model").fill("deepseek-flash");
+    await ev(() => { window.__visStatus = 413; });
+    await click("go");
+    await wait("HTTP 413");
+    assert.equal(await ev(() => window.__visBodies.length), 1);
+
+    // 2c. Valid deepseek-flash: decorative aria-hidden img ignored (3 images total, not 4!), base64 inline (NO SECRET_TOK URL!), π/∞/sup/sub preserved!
+    await ev(() => {
+      window.__visBodies.length = 0;
+      window.__visStatus = 200;
+    });
+    await click("go");
+    await wait("已回填");
+    const body = await ev(() => window.__visBodies[0]);
+    const content = body.messages[1].content;
+    const imgBlocks = content.filter((b) => b.type === "image_url");
+    assert.equal(imgBlocks.length, 3, "decorative aria-hidden img must be ignored");
+    assert.deepEqual(
+      imgBlocks.map((b) => b.image_url.url),
+      [stemPng.dataUrl, optPng1.dataUrl, optPng2.dataUrl],
+    );
+    const bodyStr = JSON.stringify(body);
+    assert.doesNotMatch(bodyStr, /SECRET_TOK|mock-assets/, "must send inline base64, NEVER raw URL or query token");
+    assert.match(bodyStr, /π/);
+    assert.match(bodyStr, /e\^\{-t\}/);
+    assert.match(bodyStr, /∞/);
+    assert.match(bodyStr, /x_\{0\}/);
+  });
+
+  await test("VisionQuiz: 3. broken image, SVG format, cross-origin CORS taint, stray unowned image & empty question block safely with zero API calls", async () => {
+    const okPng = makeTestPng(50, 150, 50);
+    const runFailCase = async (htmlBlock, expectedRe) => {
+      await open("quiz&cpi=vis3");
+      await p.route("https://p.ananas.chaoxing.com/star3/origin/*", r =>
+        r.request().resourceType() === "image"
+          ? r.fulfill({contentType:"image/png",body:okPng.bytes})
+          : r.abort("accessdenied"));
+      await p.route("https://other-cdn.example.com/pic.png", (r) =>
+        r.fulfill({ status: 200, contentType: "image/png", body: okPng.bytes }),
+      );
+      await p.route("https://mooc1.chaoxing.com/broken.png", (r) =>
+        r.fulfill({ status: 404, contentType: "text/plain", body: "not found" }),
+      );
+      await p.evaluate((blk) => {
+        document.querySelector("[data-chapter-id=b]").remove();
+        area.innerHTML =
+          '<div class="ans-job" id="vf"><form class="chapter-practice" data-total="1">' +
+          blk +
+          '<button type="submit">提交</button></form></div>';
+        window.__vfCalls = 0;
+        GM.xmlHttpRequest = () => {
+          window.__vfCalls++;
+          return { abort() {} };
+        };
+      }, htmlBlock);
+      await p.locator("summary").first().click();
+      await p.locator("#visionEnabled").check();
+      await p.locator("#key").fill("sk-vision-fail-111122223333");
+      await p.locator("#mode").selectOption("fill");
+      await click("go");
+      await wait(expectedRe, 8000);
+      assert.equal(await ev(() => window.__vfCalls), 0);
+    };
+
+    // 3a. Broken / 404 image
+    await runFailCase(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】坏图<img src="/broken.png" width="20" height="20"></div><ul><li><label><input type="radio" name="q">甲</label></li><li><label><input type="radio" name="q">乙</label></li></ul></div>`,
+      /第 1 题题干图片未加载完整/,
+    );
+    // 3b. Unsupported SVG data URL image
+    const svgData = "data:image/svg+xml;base64," + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>').toString("base64");
+    await runFailCase(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】SVG图<img src="${svgData}" width="20" height="20"></div><ul><li><label><input type="radio" name="q">甲</label></li><li><label><input type="radio" name="q">乙</label></li></ul></div>`,
+      /第 1 题题干图片格式不受支持/,
+    );
+    // 3c. Cross-origin image without CORS headers -> canvas tainted -> refused cleanly
+    await runFailCase(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】跨域图<img src="https://other-cdn.example.com/pic.png" width="20" height="20"></div><ul><li><label><input type="radio" name="q">甲</label></li><li><label><input type="radio" name="q">乙</label></li></ul></div>`,
+      /跨域限制无法本地安全读取/,
+    );
+    // The recognized host still needs a valid CORS response.
+    await runFailCase(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】图<img src="https://p.ananas.chaoxing.com/star3/origin/${"a".repeat(32)}.png"></div><ul><li><label><input type="radio" name="q">甲</label></li><li><label><input type="radio" name="q">乙</label></li></ul></div>`,
+      /学习通图片跨域读取失败/,
+    );
+    // 3d. Stray unowned image outside title & option bodies
+    await runFailCase(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】外露图</div><img src="${okPng.dataUrl}" width="20" height="20"><ul><li><label><input type="radio" name="q">甲</label></li><li><label><input type="radio" name="q">乙</label></li></ul></div>`,
+      /无法确认归属的图片/,
+    );
+    // 3e. Empty question (no stem body and no image)
+    await runFailCase(
+      `<div class="TiMu"><div class="Zy_TItle">【单选题】</div><ul><li><label><input type="radio" name="q">甲</label></li><li><label><input type="radio" name="q">乙</label></li></ul></div>`,
+      /题干缺失/,
+    );
+  });
+
+  await test("VisionQuiz: 4. same-URL image swap, mid-flight vision disable abort, and manual pre-answer preservation", async () => {
+    const png1 = makeTestPng(200, 30, 30);
+    const png2 = makeTestPng(30, 30, 200);
+    const pngOpt1 = makeTestPng(30, 180, 30);
+    const pngOpt2 = makeTestPng(180, 180, 30);
+
+    // 4a. Same-URL image swap during solve -> server serves png2 on re-read -> rejected before writeback/submit!
+    {
+      await open("quiz&cpi=vis4a");
+      let serveCount = 0;
+      await p.route("https://mooc1.chaoxing.com/same-url.png", (r) => {
+        serveCount++;
+        return r.fulfill({
+          status: 200,
+          contentType: "image/png",
+          headers: { "Cache-Control": "no-store" },
+          body: serveCount <= 2 ? png1.bytes : png2.bytes,
+        });
+      });
+      await p.evaluate(({ o1, o2 }) => {
+        document.querySelector("[data-chapter-id=b]").remove();
+        area.innerHTML =
+          '<div class="ans-job" id="swapq"><form class="chapter-practice" data-total="1">' +
+          '<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】同地址换图<img id="swapImg" src="/same-url.png" width="20" height="20"></div>' +
+          `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="20" height="20"></a></li>` +
+          `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="20" height="20"></a></li></ul>` +
+          '<input type="hidden" name="answer1" value=""></div><button type="submit" id="subSwap">提交</button></form></div>';
+        window.__swapSubmitted = 0;
+        document.getElementById("subSwap").onclick = (e) => {
+          e.preventDefault();
+          window.__swapSubmitted++;
+        };
+        GM.xmlHttpRequest = (o) => {
+          setTimeout(() => {
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o2"], uncertain: false }) } }],
+              }),
+            });
+          }, 40);
+          return { abort() {} };
+        };
+      }, { o1: pngOpt1.dataUrl, o2: pngOpt2.dataUrl });
+      await p.waitForTimeout(150);
+      await p.locator("summary").first().click();
+      await p.locator("#visionEnabled").check();
+      await p.locator("#key").fill("sk-vision-swap-111122223333");
+      await p.locator("#mode").selectOption("auto");
+      await click("go");
+      await wait("图片内容已变化");
+      assert.equal(await ev(() => window.__swapSubmitted), 0);
+    }
+
+    // 4b. Disabling Vision mid-flight cancels in-flight request & discards late response
+    {
+      await open("quiz&cpi=vis4b");
+      await p.evaluate(({ s1, o1, o2 }) => {
+        document.querySelector("[data-chapter-id=b]").remove();
+        area.innerHTML =
+          '<div class="ans-job" id="abq"><form class="chapter-practice" data-total="1">' +
+          `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】中途关闭<img src="${s1}" width="20" height="20"></div>` +
+          `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="20" height="20"></a></li>` +
+          `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="20" height="20"></a></li></ul>` +
+          '<input type="hidden" name="answer1" value=""></div><button type="submit" id="subAb">提交</button></form></div>';
+        window.__abSubmitted = 0;
+        window.__abAborted = 0;
+        document.getElementById("subAb").onclick = (e) => {
+          e.preventDefault();
+          window.__abSubmitted++;
+        };
+        GM.xmlHttpRequest = (o) => {
+          const t = setTimeout(() => {
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o2"], uncertain: false }) } }],
+              }),
+            });
+          }, 600);
+          return {
+            abort() {
+              window.__abAborted++;
+              clearTimeout(t);
+            },
+          };
+        };
+      }, { s1: png1.dataUrl, o1: pngOpt1.dataUrl, o2: pngOpt2.dataUrl });
+      await p.locator("summary").first().click();
+      await p.locator("#visionEnabled").check();
+      await p.locator("#key").fill("sk-vision-abort-111122223333");
+      await p.locator("#mode").selectOption("auto");
+      await click("go");
+      await wait("识别第 1 题");
+      await p.locator("#visionEnabled").uncheck();
+      await wait("已关闭图片题识别");
+      await p.waitForTimeout(700);
+      assert.ok((await ev(() => window.__abAborted)) >= 1);
+      assert.equal(await ev(() => window.__abSubmitted), 0);
+      assert.equal(await ev(() => document.querySelector('input[name="answer1"]').value), "");
+    }
+
+    // 4c. User already manually answered image Q2 -> preserved WITHOUT uploading Q2 images, Q1 text solved & full paper submitted once!
+    {
+      await open("quiz&cpi=vis4c");
+      await p.evaluate(({ s1, o1, o2 }) => {
+        document.querySelector("[data-chapter-id=b]").remove();
+        area.innerHTML =
+          '<div class="ans-job" id="preq"><form class="chapter-practice" data-total="2">' +
+          '<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】文字第一题</div><ul class="Zy_ulTop">' +
+          '<li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after">正文甲</a></li>' +
+          '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after">正文乙</a></li>' +
+          '</ul><input type="hidden" name="answer1" value=""></div>' +
+          `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】用户已手答图片题<img src="${s1}" width="20" height="20"></div><ul class="Zy_ulTop">` +
+          `<li role="radio" qid="2" class="check_answer"><div><span class="num_option check_answer" data="A">A</span></div><a class="after"><img src="${o1}" width="20" height="20"></a></li>` +
+          `<li role="radio" qid="2"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="20" height="20"></a></li>` +
+          '</ul><input type="hidden" name="answer2" value="A"></div>' +
+          '<button type="submit" id="subPre">提交</button></form></div>';
+        document.querySelectorAll(".TiMu").forEach((b, qi) => {
+          const rows = Array.from(b.querySelectorAll("li"));
+          const field = b.querySelector(`input[name="answer${qi + 1}"]`);
+          rows.forEach((row) =>
+            row.addEventListener("click", () => {
+              rows.forEach((r) => {
+                r.classList.remove("check_answer");
+                r.querySelector(".num_option").classList.remove("check_answer");
+              });
+              row.classList.add("check_answer");
+              row.querySelector(".num_option").classList.add("check_answer");
+              field.value = row.querySelector(".num_option").getAttribute("data");
+            }),
+          );
+        });
+        window.__preCalls = [];
+        window.__preSent = [];
+        document.getElementById("subPre").onclick = (e) => {
+          e.preventDefault();
+          window.__preSent.push(
+            [...new FormData(area.querySelector("form"))]
+              .filter(([k]) => /^answer\d+$/.test(k))
+              .map(([, v]) => v),
+          );
+          setTimeout(() => area.querySelector("#preq").classList.add("ans-job-finished"), 80);
+        };
+        GM.xmlHttpRequest = (o) => {
+          const body = JSON.parse(o.data);
+          window.__preCalls.push(body);
+          setTimeout(
+            () =>
+              o.onload({
+                status: 200,
+                responseText: JSON.stringify({
+                  choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o2"], uncertain: false }) } }],
+                }),
+              }),
+            10,
+          );
+          return { abort() {} };
+        };
+      }, { s1: png1.dataUrl, o1: pngOpt1.dataUrl, o2: pngOpt2.dataUrl });
+      await p.locator("summary").first().click();
+      await p.locator("#visionEnabled").check();
+      await p.locator("#key").fill("sk-vision-pre-111122223333");
+      await p.locator("#mode").selectOption("auto");
+      await click("go");
+      await wait("完成 ·", 7000);
+      assert.equal(await ev(() => window.__preCalls.length), 1, "must NOT upload already manually answered Q2 images");
+      assert.deepEqual(await ev(() => window.__preSent), [["B", "A"]]);
+    }
+  });
+
+  await test("VisionQuiz: 5. same user+course reload persistence, mid-flight option reorder, unauthorized mode & error response", async () => {
+    const pngS = makeTestPng(70, 70, 210);
+    const png1 = makeTestPng(210, 70, 70);
+    const png2 = makeTestPng(70, 210, 70);
+
+    // 5a. Reload persistence for same user+course (vis5 / c1), does NOT auto-enable AI/submit
+    const persistDb = new Map();
+    const mountPersist = async () => {
+      await open("quiz&cpi=vis5");
+      await p.exposeFunction("__v5Get", (k, fb) => (persistDb.has(k) ? persistDb.get(k) : fb));
+      await p.exposeFunction("__v5Set", (k, v) => {
+        if (v == null) persistDb.delete(k);
+        else persistDb.set(k, v);
+      });
+      await p.evaluate(({ s, o1, o2 }) => {
+        document.querySelector("[data-chapter-id=b]").remove();
+        GM.getValue = (k, fb) => window.__v5Get(k, fb);
+        GM.setValue = (k, v) => window.__v5Set(k, v);
+        area.innerHTML =
+          '<div class="ans-job" id="v5q"><form class="chapter-practice" data-total="1">' +
+          `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】持久化图片题<img src="${s}" width="16" height="16"></div>` +
+          `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="16" height="16"></a></li>` +
+          `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="16" height="16"></a></li></ul>` +
+          '<input type="hidden" name="answer1" value=""></div><button type="submit" id="sub5">提交</button></form></div>';
+        window.__v5Sent = 0;
+        document.getElementById("sub5").onclick = (e) => {
+          e.preventDefault();
+          window.__v5Sent++;
+        };
+      }, { s: pngS.dataUrl, o1: png1.dataUrl, o2: png2.dataUrl });
+    };
+    await mountPersist();
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    assert.equal(await p.locator("#mode").inputValue(), "manual");
+    // Reload same user + course -> must restore visionEnabled=true and keep mode=manual!
+    await open("quiz&cpi=vis5");
+    await p.exposeFunction("__v5Get2", (k, fb) => (persistDb.has(k) ? persistDb.get(k) : fb));
+    await p.exposeFunction("__v5Set2", (k, v) => {
+      if (v == null) persistDb.delete(k);
+      else persistDb.set(k, v);
+    });
+    // Inject with pre-wired GM.getValue on boot
+    await p.close();
+    p = await (await browser.newContext()).newPage();
+    p.setDefaultTimeout(4500);
+    p.on("pageerror", (e) => errors.push(e.message));
+    p.on("dialog", (d) => d.accept());
+    await p.route("**/*", (r) =>
+      r.request().url().startsWith(origin)
+        ? r.fulfill({ contentType: "text/html", body: html })
+        : r.abort(),
+    );
+    await p.exposeFunction("__v5BootGet", (k, fb) => (persistDb.has(k) ? persistDb.get(k) : fb));
+    await p.exposeFunction("__v5BootSet", (k, v) => {
+      if (v == null) persistDb.delete(k);
+      else persistDb.set(k, v);
+    });
+    await p.addInitScript(() => {
+      window.__hookBootGM = true;
+    });
+    await p.goto(origin + "?quiz&cpi=vis5");
+    await p.evaluate(({ s, o1, o2 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      GM.getValue = (k, fb) => window.__v5BootGet(k, fb);
+      GM.setValue = (k, v) => window.__v5BootSet(k, v);
+      area.innerHTML =
+        '<div class="ans-job" id="v5q"><form class="chapter-practice" data-total="1">' +
+        `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】重排图片题<img src="${s}" width="16" height="16"></div>` +
+        `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="16" height="16"></a></li>` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="16" height="16"></a></li></ul>` +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit" id="sub5">提交</button></form></div>';
+      window.__v5Sent = 0;
+      document.getElementById("sub5").onclick = (e) => {
+        e.preventDefault();
+        window.__v5Sent++;
+      };
+      GM.xmlHttpRequest = (o) => {
+        // Reorder pure-image options mid-flight!
+        const ul = document.querySelector(".Zy_ulTop");
+        ul.appendChild(ul.firstElementChild);
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o2"], uncertain: false }) } }],
+              }),
+            }),
+          20,
+        );
+        return { abort() {} };
+      };
+    }, { s: pngS.dataUrl, o1: png1.dataUrl, o2: png2.dataUrl });
+    await inject();
+    await p.locator("summary").first().click();
+    assert.equal(await p.locator("#visionEnabled").isChecked(), true, "same user+course must restore visionEnabled across reload");
+    assert.equal(await p.locator("#mode").inputValue(), "manual", "restoring visionEnabled must NOT auto-enable AI or auto-submit");
+
+    // 5b. Mid-flight option reorder of pure-image options -> detected & blocked, zero submit
+    await p.locator("#key").fill("sk-vision-reord-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("发生变化");
+    assert.equal(await ev(() => window.__v5Sent), 0);
+
+    // 5c. Manual / unauthorized mode never uploads images or submits
+    await p.locator("#mode").selectOption("manual");
+    await click("go");
+    await wait("请手动完成章节测验");
+    assert.equal(await ev(() => window.__v5Sent), 0);
+  });
+
+  await test("VisionQuiz: 6. mixed image-before-text ordering, zero-size broken/placeholder images, preview->apply & confirm-dialog same-URL swap", async () => {
+    const png1 = makeTestPng(12, 160, 220);
+    const png2 = makeTestPng(220, 120, 20);
+    const png3 = makeTestPng(140, 220, 40);
+    const pngSwap = makeTestPng(240, 30, 140);
+
+    // 6a. Mixed image-before-text & text-image-text option order preserved without duplicate text
+    await p.goto(origin + "?quiz&cpi=vis6a");
+    await p.evaluate(({ a, b, c }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="v6a"><form class="chapter-practice" data-total="1">' +
+        `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】图文混排顺序<img src="${a}" width="16" height="16"></div>` +
+        `<ul class="Zy_ulTop">` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${b}" width="16" height="16"> <span>图后说明</span></a></li>` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><span>前段</span> <img src="${c}" width="16" height="16"> <span>后段</span></a></li>` +
+        `</ul><input type="hidden" name="answer1" value=""></div><button type="submit" id="sub6a">提交</button></form></div>`;
+      window.__v6aBlocks = null;
+      GM.xmlHttpRequest = (o) => {
+        const body = JSON.parse(o.data);
+        window.__v6aBlocks = body.messages[1].content;
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o1"], uncertain: false }) } }],
+                usage: { prompt_tokens: 150, completion_tokens: 10, total_tokens: 160 },
+              }),
+            }),
+          10,
+        );
+        return { abort() {} };
+      };
+    }, { a: png1.dataUrl, b: png2.dataUrl, c: png3.dataUrl });
+    await inject();
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.locator("#key").fill("sk-vision-order-111122223333");
+    await p.locator("#mode").selectOption("fill");
+    await click("preview");
+    await wait("预览完成");
+    const blocks6a = await ev(() => window.__v6aBlocks);
+    assert(Array.isArray(blocks6a), "expected multimodal content array");
+    const idxO1Img = blocks6a.findIndex((x) => x.type === "image_url" && x.image_url?.url === png2.dataUrl);
+    const idxO1Text = blocks6a.findIndex((x) => x.type === "text" && x.text === "图后说明");
+    assert(idxO1Img > 0 && idxO1Text > idxO1Img, "image-before-text option must keep image before text");
+    assert.equal(
+      blocks6a.filter((x) => x.type === "text" && x.text.includes("图后说明")).length,
+      1,
+      "option text must not be duplicated",
+    );
+    const idxPre = blocks6a.findIndex((x) => x.type === "text" && x.text === "前段");
+    const idxO2Img = blocks6a.findIndex((x) => x.type === "image_url" && x.image_url?.url === png3.dataUrl);
+    const idxPost = blocks6a.findIndex((x) => x.type === "text" && x.text === "后段");
+    assert(idxPre > 0 && idxO2Img > idxPre && idxPost > idxO2Img, "text-image-text option must keep exact order");
+    assert.equal(
+      blocks6a.filter((x) => x.type === "text" && x.text.includes("前段")).length,
+      1,
+      "mixed option text must not be duplicated",
+    );
+
+    // 6b. Zero-CSS-size broken image & lazy placeholder image must NOT be silently dropped
+    await p.route("**/broken-nosize.png", (r) => r.fulfill({ status: 404, body: "" }));
+    await p.goto(origin + "?quiz&cpi=vis6b");
+    await p.evaluate(({ p1 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="v6b"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】含无宽高断图的题干<img src="/broken-nosize.png"></div>' +
+        '<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after">甲</a></li>' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after">乙</a></li></ul>' +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit">提交</button></form></div>';
+      window.__v6bCalls = 0;
+      GM.xmlHttpRequest = () => {
+        window.__v6bCalls++;
+        return { abort() {} };
+      };
+    }, { p1: png1.dataUrl });
+    await inject();
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.locator("#key").fill("sk-vision-broken-111122223333");
+    await p.locator("#mode").selectOption("fill");
+    await click("go");
+    await wait("图片未加载完整");
+    assert.equal(await ev(() => window.__v6bCalls), 0, "broken zero-size image must never be dropped or sent");
+    await p.unroute("**/broken-nosize.png");
+
+    // 6c. Lazy placeholder image with unreplaced data-original must fail clearly with zero requests
+    await p.goto(origin + "?quiz&cpi=vis6c");
+    await p.evaluate(({ p1 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="v6c"><form class="chapter-practice" data-total="1">' +
+        `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】懒加载占位图<img src="${p1}" data-original="/real-q.png" width="16" height="16"></div>` +
+        '<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after">甲</a></li>' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after">乙</a></li></ul>' +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit">提交</button></form></div>';
+      window.__v6cCalls = 0;
+      GM.xmlHttpRequest = () => {
+        window.__v6cCalls++;
+        return { abort() {} };
+      };
+    }, { p1: png1.dataUrl });
+    await inject();
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.locator("#key").fill("sk-vision-lazy-111122223333");
+    await p.locator("#mode").selectOption("fill");
+    await click("go");
+    await wait("占位图未加载完成");
+    assert.equal(await ev(() => window.__v6cCalls), 0, "placeholder image must not be uploaded");
+
+    // 6d. Preview -> same-URL swap before clicking applyReview must block fill
+    let serveSwapPreview = false;
+    await p.route("**/preview-swap.png", (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: "image/png",
+        headers: { "cache-control": "no-store" },
+        body: serveSwapPreview ? pngSwap.bytes : png1.bytes,
+      }),
+    );
+    await p.goto(origin + "?quiz&cpi=vis6d");
+    await p.evaluate(({ o1, o2 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="v6d"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】预览后换图<img id="pvImg" src="/preview-swap.png" width="16" height="16"></div>' +
+        `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="16" height="16"></a></li>` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="16" height="16"></a></li></ul>` +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit">提交</button></form></div>';
+      document.querySelectorAll(".Zy_ulTop > li").forEach((li, idx) => {
+        li.onclick = () => {
+          li.classList.add("check_answer");
+          document.querySelector('input[name="answer1"]').value = idx === 0 ? "A" : "B";
+        };
+      });
+      GM.xmlHttpRequest = (o) => {
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o1"], uncertain: false }) } }],
+              }),
+            }),
+          10,
+        );
+        return { abort() {} };
+      };
+    }, { o1: png2.dataUrl, o2: png3.dataUrl });
+    await inject();
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.locator("#key").fill("sk-vision-pvswap-111122223333");
+    await click("preview");
+    await wait("预览完成");
+    serveSwapPreview = true;
+    await click("applyReview");
+    await wait("同地址换图");
+    assert.equal(await ev(() => document.querySelector('input[name="answer1"]').value), "", "applyReview must not fill after same-URL image swap");
+    await p.unroute("**/preview-swap.png");
+
+    // 6e. Confirm dialog same-URL swap before final confirm click must block final submit
+    let serveSwapConfirm = false;
+    await p.route("**/confirm-swap.png", (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: "image/png",
+        headers: { "cache-control": "no-store" },
+        body: serveSwapConfirm ? pngSwap.bytes : png1.bytes,
+      }),
+    );
+    await p.goto(origin + "?quiz&cpi=vis6e");
+    await p.evaluate(({ o1, o2 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="v6e"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】确认弹窗前换图<img src="/confirm-swap.png" width="16" height="16"></div>' +
+        `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="16" height="16"></a></li>` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="16" height="16"></a></li></ul>` +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit" id="sub6e">提交</button></form></div>';
+      window.__v6eConfirmed = 0;
+      document.querySelectorAll(".Zy_ulTop > li").forEach((li, idx) => {
+        li.onclick = () => {
+          document.querySelectorAll(".Zy_ulTop > li").forEach((x) => x.classList.remove("check_answer"));
+          li.classList.add("check_answer");
+          document.querySelector('input[name="answer1"]').value = idx === 0 ? "A" : "B";
+        };
+      });
+      document.getElementById("sub6e").onclick = (e) => {
+        e.preventDefault();
+        window.__triggerConfirmSwap?.();
+        const box = document.createElement("div");
+        box.setAttribute("role", "dialog");
+        box.innerHTML = '<div>确认提交？</div><button id="ok6e">确定</button><button id="cancel6e">取消</button>';
+        document.body.appendChild(box);
+        document.getElementById("ok6e").onclick = () => {
+          window.__v6eConfirmed++;
+          box.remove();
+        };
+      };
+      GM.xmlHttpRequest = (o) => {
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o1"], uncertain: false }) } }],
+              }),
+            }),
+          10,
+        );
+        return { abort() {} };
+      };
+    }, { o1: png2.dataUrl, o2: png3.dataUrl });
+    await p.exposeFunction("__triggerConfirmSwap", () => {
+      serveSwapConfirm = true;
+    });
+    await inject();
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.locator("#key").fill("sk-vision-cfswap-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("同地址换图");
+    assert.equal(await ev(() => window.__v6eConfirmed), 0, "confirm dialog must NOT click OK after same-URL image swap");
+    await p.unroute("**/confirm-swap.png");
+  });
+
+  await test("VisionQuiz: 7. R11-R12 scope/class/revocation across preview/auto/retry/apply/confirm, memory scope, delayed read/write race & reload", async () => {
+    const pngS = makeTestPng(90, 140, 220);
+    const png1 = makeTestPng(220, 90, 90);
+    const png2 = makeTestPng(90, 220, 90);
+
+    // 7a. Retry-time revocation & applyReview revocation & confirm-dialog revocation + pure text preserved
+    await open("quiz&cpi=vis7a&clazzid=class1");
+    await p.evaluate(({ s, o1, o2 }) => {
+      window.db7 = new Map();
+      window.sent7 = 0;
+      window.sub7 = 0;
+      GM.getValue = async (k, fb) => (window.db7.has(k) ? window.db7.get(k) : fb);
+      GM.setValue = async (k, v) => {
+        window.db7.set(k, v);
+      };
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="v7a"><form class="chapter-practice" data-total="1">' +
+        `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】重试撤销图<img src="${s}" width="16" height="16"></div>` +
+        `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="16" height="16"></a></li>` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="16" height="16"></a></li></ul>` +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit" id="sub7a">提交</button></form></div>';
+      document.querySelectorAll(".Zy_ulTop > li").forEach((li, idx) => {
+        li.onclick = () => {
+          li.classList.add("check_answer");
+          document.querySelector('input[name="answer1"]').value = idx === 0 ? "A" : "B";
+        };
+      });
+      document.getElementById("sub7a").onclick = (e) => {
+        e.preventDefault();
+        window.sub7++;
+      };
+      GM.xmlHttpRequest = (o) => {
+        window.sent7++;
+        // Revoke shared grant right before retry!
+        const slot = [...window.db7.keys()].find((k) => k.startsWith("vision:"));
+        if (slot) window.db7.set(slot, { version: 1, scopes: [] });
+        setTimeout(() => o.onload({ status: 429, responseText: "{}" }), 10);
+        return { abort() {} };
+      };
+    }, { s: pngS.dataUrl, o1: png1.dataUrl, o2: png2.dataUrl });
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.waitForTimeout(80);
+    await p.locator("#key").fill("sk-vision-r11-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("图片题识别授权已撤销");
+    assert.equal(await ev(() => window.sent7), 1, "revocation before retry must stop after 1st attempt");
+    assert.equal(await ev(() => window.sub7), 0, "must not submit after revocation");
+
+    // 7b. Preview -> revoke shared grant before applyReview -> applyReview blocked, zero fill
+    await open("quiz&cpi=vis7b&clazzid=class1");
+    await p.evaluate(({ s, o1, o2 }) => {
+      window.db7b = new Map();
+      GM.getValue = async (k, fb) => (window.db7b.has(k) ? window.db7b.get(k) : fb);
+      GM.setValue = async (k, v) => {
+        window.db7b.set(k, v);
+      };
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="v7b"><form class="chapter-practice" data-total="1">' +
+        `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】预览后撤销<img src="${s}" width="16" height="16"></div>` +
+        `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="16" height="16"></a></li>` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="16" height="16"></a></li></ul>` +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit">提交</button></form></div>';
+      document.querySelectorAll(".Zy_ulTop > li").forEach((li, idx) => {
+        li.onclick = () => {
+          li.classList.add("check_answer");
+          document.querySelector('input[name="answer1"]').value = idx === 0 ? "A" : "B";
+        };
+      });
+      GM.xmlHttpRequest = (o) => {
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o1"], uncertain: false }) } }],
+              }),
+            }),
+          10,
+        );
+        return { abort() {} };
+      };
+    }, { s: pngS.dataUrl, o1: png1.dataUrl, o2: png2.dataUrl });
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.waitForTimeout(80);
+    await p.locator("#key").fill("sk-vision-r11b-111122223333");
+    await click("preview");
+    await wait("预览完成");
+    await ev(() => {
+      const slot = [...window.db7b.keys()].find((k) => k.startsWith("vision:"));
+      if (slot) window.db7b.set(slot, { version: 1, scopes: [] });
+    });
+    await click("applyReview");
+    await wait("图片题识别授权已撤销");
+    assert.equal(await ev(() => document.querySelector('input[name="answer1"]').value), "", "revoked grant must block applyReview writeback");
+
+    // 7c. Memory-only vision grant (no cpi) must NOT leak across course or class
+    await open("quiz&clazzid=class1");
+    await p.evaluate(({ s, o1, o2 }) => {
+      window.sent7c = 0;
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="v7c"><form class="chapter-practice" data-total="1">' +
+        `<div class="TiMu newTiMu"><div class="Zy_TItle">【单选题】内存授权范围<img src="${s}" width="16" height="16"></div>` +
+        `<ul class="Zy_ulTop"><li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after"><img src="${o1}" width="16" height="16"></a></li>` +
+        `<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after"><img src="${o2}" width="16" height="16"></a></li></ul>` +
+        '<input type="hidden" name="answer1" value=""></div><button type="submit">提交</button></form></div>';
+      GM.xmlHttpRequest = () => {
+        window.sent7c++;
+        return { abort() {} };
+      };
+    }, { s: pngS.dataUrl, o1: png1.dataUrl, o2: png2.dataUrl });
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.locator("#key").fill("sk-vision-mem-111122223333");
+    await ev(() => {
+      history.replaceState(null, "", location.href.replace("class1", "class2"));
+    });
+    await click("preview");
+    await wait("含图片，请手动作答");
+    assert.equal(await ev(() => window.sent7c), 0, "memory-only vision grant must not apply after class change");
+
+    // 7d. R12 delayed-write race (enable -> delayed setValue -> disable -> release) preserves other course and stays OFF after reload
+    const sharedDb7d = new Map([
+      [
+        'vision:["https://mooc1.chaoxing.com","vis7d"]',
+        { version: 1, scopes: ['["c9","class9"]'] },
+      ],
+    ]);
+    await p?.context().close();
+    p = await (await browser.newContext()).newPage();
+    p.setDefaultTimeout(4500);
+    p.on("dialog", (d) => d.accept());
+    await p.route("**/*", (r) =>
+      r.request().url().startsWith(origin)
+        ? r.fulfill({ contentType: "text/html", body: html })
+        : r.abort(),
+    );
+    await p.exposeFunction("__v7dGet", (k, fb) =>
+      sharedDb7d.has(k) ? sharedDb7d.get(k) : fb,
+    );
+    await p.exposeFunction("__v7dSet", (k, v) => {
+      sharedDb7d.set(k, v);
+    });
+    await p.goto(origin + "?quiz&cpi=vis7d&clazzid=class1");
+    await p.evaluate(() => {
+      GM.getValue = (k, fb) => window.__v7dGet(k, fb);
+      let firstSet = true;
+      GM.setValue = async (k, v) => {
+        if (firstSet && k.startsWith("vision:")) {
+          firstSet = false;
+          await new Promise((r) => (window.__releaseWrite = r));
+        }
+        return window.__v7dSet(k, v);
+      };
+    });
+    await inject();
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.waitForTimeout(50);
+    await p.locator("#visionEnabled").uncheck();
+    await p.waitForTimeout(50);
+    await ev(() => window.__releaseWrite?.());
+    await p.waitForTimeout(150);
+    assert.deepEqual(
+      sharedDb7d.get('vision:["https://mooc1.chaoxing.com","vis7d"]')?.scopes,
+      ['["c9","class9"]'],
+      "delayed-write race must converge to OFF for c1/class1 while preserving c9/class9",
+    );
+    // Reload page -> c1/class1 must remain OFF
+    await p.goto(origin + "?quiz&cpi=vis7d&clazzid=class1");
+    await p.evaluate(() => {
+      GM.getValue = (k, fb) => window.__v7dGet(k, fb);
+      GM.setValue = (k, v) => window.__v7dSet(k, v);
+    });
+    await inject();
+    await p.locator("summary").first().click();
+    assert.equal(
+      await p.locator("#visionEnabled").isChecked(),
+      false,
+      "c1/class1 must stay OFF after reload following delayed-write race",
+    );
+  });
+
+  // Helper: build a spec-valid TrueType TTF with simple rectangular glyphs mapped to given CJK codepoints.
+  // Accepted by both WebKit FontFace (renders visible dark strokes on Canvas) and our local TTF parser.
+  function makeSyntheticSecretTtf(glyphSpecs) {
+    // glyphSpecs: [{ code: 0x9A89, x0, y0, x1, y1 }, ...] sorted by code ascending
+    const sorted = [...glyphSpecs].sort((a, b) => a.code - b.code);
+    const numGlyphs = sorted.length + 1; // gid 0 = .notdef
+    const u16 = (v) => { const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xffff, 0); return b; };
+    const i16 = (v) => { const b = Buffer.alloc(2); b.writeInt16BE(v, 0); return b; };
+    const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0, 0); return b; };
+
+    const makeRectGlyf = (x0, y0, x1, y1) => {
+      // Simple glyph: 1 contour, 4 on-curve vertices forming a rectangle
+      const pts = [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+      ];
+      const header = Buffer.concat([i16(1), i16(x0), i16(y0), i16(x1), i16(y1)]);
+      const endPts = u16(3);
+      const instrLen = u16(0);
+      const flags = Buffer.from([1, 1, 1, 1]); // all on-curve, 16-bit deltas
+      const xBufs = [];
+      const yBufs = [];
+      let px = 0, py = 0;
+      for (const [x, y] of pts) {
+        xBufs.push(i16(x - px));
+        yBufs.push(i16(y - py));
+        px = x; py = y;
+      }
+      let g = Buffer.concat([header, endPts, instrLen, flags, ...xBufs, ...yBufs]);
+      while (g.length % 4 !== 0) g = Buffer.concat([g, Buffer.from([0])]);
+      return g;
+    };
+
+    const glyfChunks = [makeRectGlyf(100, 0, 900, 800)]; // gid 0 (.notdef)
+    for (const spec of sorted) {
+      glyfChunks.push(makeRectGlyf(spec.x0, spec.y0, spec.x1, spec.y1));
+    }
+    const locaArr = [];
+    let curOff = 0;
+    for (const ch of glyfChunks) {
+      locaArr.push(u32(curOff));
+      curOff += ch.length;
+    }
+    locaArr.push(u32(curOff));
+    const glyfTab = Buffer.concat(glyfChunks);
+    const locaTab = Buffer.concat(locaArr);
+
+    // head (54 bytes, indexToLocFormat = 1 -> long 32-bit loca)
+    const headTab = Buffer.alloc(54);
+    headTab.writeUInt32BE(0x00010000, 0); // version
+    headTab.writeUInt32BE(0x5f0f3cf5, 12); // magicNumber
+    headTab.writeUInt16BE(1000, 18); // unitsPerEm
+    headTab.writeInt16BE(0, 36); // xMin
+    headTab.writeInt16BE(-200, 38); // yMin
+    headTab.writeInt16BE(1000, 40); // xMax
+    headTab.writeInt16BE(900, 42); // yMax
+    headTab.writeUInt16BE(8, 46); // lowestRecPPEM
+    headTab.writeInt16BE(2, 48); // fontDirectionHint
+    headTab.writeInt16BE(1, 50); // indexToLocFormat = long
+
+    // hhea (36 bytes)
+    const hheaTab = Buffer.alloc(36);
+    hheaTab.writeUInt32BE(0x00010000, 0);
+    hheaTab.writeInt16BE(880, 4); // ascent
+    hheaTab.writeInt16BE(-120, 6); // descent
+    hheaTab.writeUInt16BE(1000, 10); // advanceWidthMax
+    hheaTab.writeInt16BE(1, 18); // caretSlopeRise
+    hheaTab.writeUInt16BE(numGlyphs, 34); // numberOfHMetrics
+
+    // maxp (32 bytes, version 1.0)
+    const maxpTab = Buffer.alloc(32);
+    maxpTab.writeUInt32BE(0x00010000, 0);
+    maxpTab.writeUInt16BE(numGlyphs, 4);
+    maxpTab.writeUInt16BE(4, 6); // maxPoints
+    maxpTab.writeUInt16BE(1, 8); // maxContours
+
+    // hmtx (4 bytes * numGlyphs)
+    const hmtxParts = [];
+    for (let i = 0; i < numGlyphs; i++) hmtxParts.push(u16(1000), i16(50));
+    const hmtxTab = Buffer.concat(hmtxParts);
+
+    // OS/2 (78 bytes, version 1)
+    const os2Tab = Buffer.alloc(78);
+    os2Tab.writeUInt16BE(1, 0);
+    os2Tab.writeInt16BE(1000, 2);
+    os2Tab.writeUInt16BE(400, 4);
+    os2Tab.writeUInt16BE(5, 6);
+    os2Tab.writeUInt16BE(0x0040, 62); // REGULAR
+    os2Tab.writeUInt16BE(sorted[0]?.code || 0x4e00, 64);
+    os2Tab.writeUInt16BE(sorted[sorted.length - 1]?.code || 0x9fa5, 66);
+    os2Tab.writeInt16BE(880, 68);
+    os2Tab.writeInt16BE(-120, 70);
+    os2Tab.writeUInt16BE(880, 74);
+    os2Tab.writeUInt16BE(120, 76);
+
+    // post (32 bytes, version 3.0)
+    const postTab = Buffer.alloc(32);
+    postTab.writeUInt32BE(0x00030000, 0);
+
+    // name (minimal valid name table, UTF-16BE)
+    const nameRaw = "font-cxsecret";
+    const nameStr = Buffer.alloc(nameRaw.length * 2);
+    for (let i = 0; i < nameRaw.length; i++) nameStr.writeUInt16BE(nameRaw.charCodeAt(i), i * 2);
+    const nameTab = Buffer.concat([
+      u16(0), u16(1), u16(18),
+      u16(3), u16(1), u16(0x0409), u16(1), u16(nameStr.length), u16(0),
+      nameStr,
+    ]);
+
+    // cmap format 4 (1 segment per code + sentinel 0xFFFF)
+    const segCount = sorted.length + 1;
+    const endCounts = [...sorted.map((s) => s.code), 0xffff];
+    const startCounts = [...sorted.map((s) => s.code), 0xffff];
+    const idDeltas = [...sorted.map((s, idx) => ((idx + 1) - s.code) & 0xffff), 1];
+    const idRangeOffsets = new Array(segCount).fill(0);
+    const fmt4Len = 14 + segCount * 8 + 2;
+    const fmt4 = Buffer.concat([
+      u16(4), u16(fmt4Len), u16(0),
+      u16(segCount * 2), u16(2), u16(0), u16(Math.max(0, segCount * 2 - 2)),
+      ...endCounts.map(u16),
+      u16(0),
+      ...startCounts.map(u16),
+      ...idDeltas.map(u16),
+      ...idRangeOffsets.map(u16),
+    ]);
+    const cmapTab = Buffer.concat([
+      u16(0), u16(1),
+      u16(3), u16(1), u32(12),
+      fmt4,
+    ]);
+
+    const tableEntries = [
+      ["OS/2", os2Tab],
+      ["cmap", cmapTab],
+      ["glyf", glyfTab],
+      ["head", headTab],
+      ["hhea", hheaTab],
+      ["hmtx", hmtxTab],
+      ["loca", locaTab],
+      ["maxp", maxpTab],
+      ["name", nameTab],
+      ["post", postTab],
+    ].sort((a, b) => a[0].localeCompare(b[0]));
+
+    const numTables = tableEntries.length;
+    const header = Buffer.concat([u32(0x00010000), u16(numTables), u16(128), u16(3), u16(numTables * 16 - 128)]);
+    let offset = 12 + numTables * 16;
+    const records = [];
+    const bodies = [];
+    for (const [tag, body] of tableEntries) {
+      let padded = body;
+      while (padded.length % 4 !== 0) padded = Buffer.concat([padded, Buffer.from([0])]);
+      records.push(Buffer.concat([Buffer.from(tag, "ascii"), u32(0), u32(offset), u32(body.length)]));
+      bodies.push(padded);
+      offset += padded.length;
+    }
+    const ttf = Buffer.concat([header, ...records, ...bodies]);
+    const glyphPathHash32 = (spec) => {
+      // Matches Typr.U.glyphToPath for a 4-vertex on-curve rectangle:
+      // i=0 (pr=3 onCurve): MoveTo(pts[3]), LineTo(pts[0]); i=1: L(pts[1]); i=2: L(pts[2]); i=3: L(pts[3]); Z
+      const path = {
+        cmds: ["M", "L", "L", "L", "L", "Z"],
+        crds: [spec.x0, spec.y1, spec.x0, spec.y0, spec.x1, spec.y0, spec.x1, spec.y1, spec.x0, spec.y1],
+      };
+      const hex = createHash("md5").update(JSON.stringify(path)).digest("hex").slice(24);
+      return parseInt(hex, 16) >>> 0;
+    };
+    return {
+      ttf,
+      base64: ttf.toString("base64"),
+      hashMapEntries: sorted.map((s) => ({ code: s.code, hash32: glyphPathHash32(s) })),
+    };
+  }
+
+  await test("FontDecrypt: 1. embedded 20902-char table integrity, TTF glyph-hash decryption (read-only DOM), font-change cache invalidation & sanitized diag", async () => {
+    // 1a. Verify embedded CX_FONT_TABLE_B64 in LessonFlow.user.js decodes cleanly to all 20,902 CJK entries
+    const tableMatch = script.match(/const CX_FONT_TABLE_B64 = `([\s\S]*?)`;/);
+    assert(tableMatch, "CX_FONT_TABLE_B64 must be embedded in LessonFlow.user.js");
+    const rawTableBytes = Buffer.from(tableMatch[1].replace(/\s+/g, ""), "base64");
+    assert.equal(rawTableBytes.length, 20902 * 6, "CX_FONT_TABLE_B64 must contain exactly 20,902 6-byte entries");
+
+    // 1b. Build synthetic secret TTFs mapping rare cipher chars -> plain chars ("能","量","信","号")
+    // Append only the 4 synthetic test rectangles to an in-memory test copy of script so real dictionary stays untouched
+    const specsA = [
+      { code: 0x9a89, plain: 0x80fd, x0: 111, y0: 101, x1: 611, y1: 701 }, // 骉 -> 能
+      { code: 0x7fb4, plain: 0x91cf, x0: 122, y0: 102, x1: 622, y1: 702 }, // 羴 -> 量
+      { code: 0x9c7b, plain: 0x4fe1, x0: 133, y0: 103, x1: 633, y1: 703 }, // 鱻 -> 信
+      { code: 0x9f98, plain: 0x53f7, x0: 144, y0: 104, x1: 644, y1: 704 }, // 龘 -> 号
+    ];
+    const ttfA = makeSyntheticSecretTtf(specsA);
+    const plainByCode = new Map(specsA.map((s) => [s.code, s.plain]));
+    const extraBuf = Buffer.alloc(ttfA.hashMapEntries.length * 6);
+    ttfA.hashMapEntries.forEach((entry, idx) => {
+      extraBuf.writeUInt32BE(entry.hash32, idx * 6);
+      extraBuf.writeUInt16BE(plainByCode.get(entry.code), idx * 6 + 4);
+    });
+    const augmentedB64 = Buffer.concat([rawTableBytes, extraBuf]).toString("base64");
+    const scriptWithSyntheticEntries = script.replace(tableMatch[0], `const CX_FONT_TABLE_B64 = \`${augmentedB64}\`;`);
+
+    await p?.context().close();
+    p = await (await browser.newContext()).newPage();
+    p.setDefaultTimeout(4500);
+    p.on("dialog", (d) => d.accept());
+    await p.route("**/*", (r) =>
+      r.request().url().startsWith(origin)
+        ? r.fulfill({ contentType: "text/html", body: html })
+        : r.abort(),
+    );
+    await p.goto(origin + "?quiz&cpi=fd1");
+    await p.evaluate(({ fontB64 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      const style = document.createElement("style");
+      style.id = "cxSecretStyle";
+      style.textContent =
+        `@font-face{font-family:'font-cxsecret';src:url('data:application/font-ttf;charset=utf-8;base64,${fontB64}') format('truetype');}` +
+        `.font-cxsecret{font-family:'font-cxsecret'!important;}`;
+      document.head.appendChild(style);
+      area.innerHTML =
+        '<div class="ans-job" id="fd1q"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">1【单选题】<span class="font-cxsecret">下面关于骉羴鱻龘的说法正确的是（）</span></div>' +
+        '<ul class="Zy_ulTop">' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after font-cxsecret">骉羴鱻龘的E=0</a></li>' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after font-cxsecret">骉羴鱻龘的E&lt;∞</a></li>' +
+        '</ul><input type="hidden" name="answer1" value=""><input type="hidden" name="answertype1" value="0"></div>' +
+        '<button type="submit" id="subFd1">提交</button></form></div>';
+      window.__fd1Sent = [];
+      window.__fd1Payloads = [];
+      document.querySelectorAll(".Zy_ulTop > li").forEach((li, idx) => {
+        li.onclick = () => {
+          document.querySelectorAll(".Zy_ulTop > li").forEach((x) => x.classList.remove("check_answer"));
+          li.classList.add("check_answer");
+          document.querySelector('input[name="answer1"]').value = idx === 0 ? "A" : "B";
+        };
+      });
+      document.getElementById("subFd1").onclick = (e) => {
+        e.preventDefault();
+        window.__fd1Sent.push(document.querySelector('input[name="answer1"]').value);
+      };
+      GM.xmlHttpRequest = (o) => {
+        const body = JSON.parse(o.data);
+        window.__fd1Payloads.push(body);
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o2"], uncertain: false }) } }],
+              }),
+            }),
+          15,
+        );
+        return { abort() {} };
+      };
+    }, { fontB64: ttfA.base64 });
+    await p.addScriptTag({ content: scriptWithSyntheticEntries });
+    if ((await p.locator("#fold").textContent()) === "展开") await p.locator("#fold").click();
+
+    // Diag reports sanitized count only (no stem/plain/cipher text leaked)
+    await click("diag");
+    const diagText = await p.locator("#info").textContent();
+    assert(diagText.includes("加密字体解密：本地字典还原 12 字（0 未命中）"), "diag should report exact decrypted char count: " + diagText);
+    assert(!diagText.includes("能量信号") && !diagText.includes("骉羴"), "diag must never leak plaintext or cipher text");
+
+    // Auto solve sends pure decrypted plaintext (no image upload!) and preserves original DOM untouched
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-font-decrypt-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("已点击提交");
+    const fd1Payloads = await ev(() => window.__fd1Payloads);
+    assert.equal(fd1Payloads.length, 1);
+    assert.equal(typeof fd1Payloads[0].messages[1].content, "string", "fully decrypted question must use pure text path");
+    const sentQ = JSON.parse(fd1Payloads[0].messages[1].content);
+    assert(sentQ.stem.includes("下面关于能量信号的说法正确的是"), "stem must be decrypted: " + sentQ.stem);
+    assert(sentQ.options[0].text.includes("能量信号的E=0"), "opt A must be decrypted: " + sentQ.options[0].text);
+    assert(sentQ.options[1].text.includes("能量信号的E<∞"), "opt B must be decrypted: " + sentQ.options[1].text);
+    assert.deepEqual(await ev(() => window.__fd1Sent), ["B"]);
+    // Read-only guarantee: original DOM still retains .font-cxsecret and untouched cipher text
+    assert(await ev(() => document.querySelector(".Zy_TItle .font-cxsecret")?.textContent.includes("骉羴鱻龘")), "DOM must remain read-only");
+  });
+
+  await test("FontDecrypt: 2. unresolved secret font blocks when Vision OFF (0 calls), falls back to local Canvas PNG when Vision ON (no gibberish sent)", async () => {
+    // Use real unmodified LessonFlow.user.js with a synthetic secret TTF whose glyphs are NOT in table.json
+    const specsUnknown = [
+      { code: 0x9a89, x0: 155, y0: 155, x1: 755, y1: 755 }, // 骉 (not in table)
+      { code: 0x7fb4, x0: 165, y0: 165, x1: 765, y1: 765 }, // 羴 (not in table)
+    ];
+    const ttfUnknown = makeSyntheticSecretTtf(specsUnknown);
+
+    await open("quiz&cpi=fd2&clazzid=class1");
+    await p.evaluate(({ fontB64 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      const style = document.createElement("style");
+      style.id = "cxSecretStyle";
+      style.textContent =
+        `@font-face{font-family:'font-cxsecret';src:url('data:application/font-ttf;charset=utf-8;base64,${fontB64}') format('truetype');}` +
+        `.font-cxsecret{font-family:'font-cxsecret'!important;}`;
+      document.head.appendChild(style);
+      area.innerHTML =
+        '<div class="ans-job" id="fd2q"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">1【单选题】<span class="font-cxsecret">关于骉羴的说法</span></div>' +
+        '<ul class="Zy_ulTop">' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after font-cxsecret">骉正确</a></li>' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after font-cxsecret">羴错误</a></li>' +
+        '</ul><input type="hidden" name="answer1" value=""><input type="hidden" name="answertype1" value="0"></div>' +
+        '<button type="submit" id="subFd2">提交</button></form></div>';
+      window.__fd2Calls = [];
+      window.__fd2Sent = [];
+      document.querySelectorAll(".Zy_ulTop > li").forEach((li, idx) => {
+        li.onclick = () => {
+          document.querySelectorAll(".Zy_ulTop > li").forEach((x) => x.classList.remove("check_answer"));
+          li.classList.add("check_answer");
+          document.querySelector('input[name="answer1"]').value = idx === 0 ? "A" : "B";
+        };
+      });
+      document.getElementById("subFd2").onclick = (e) => {
+        e.preventDefault();
+        window.__fd2Sent.push(document.querySelector('input[name="answer1"]').value);
+      };
+      GM.xmlHttpRequest = (o) => {
+        window.__fd2Calls.push(JSON.parse(o.data));
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o1"], uncertain: false }) } }],
+                usage: { prompt_tokens: 320, completion_tokens: 18, total_tokens: 338 },
+              }),
+            }),
+          15,
+        );
+        return { abort() {} };
+      };
+    }, { fontB64: ttfUnknown.base64 });
+
+    // 2a. Vision OFF -> must block with clear message and ZERO API calls / submissions
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-font-fallback-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("未能还原全部字符");
+    assert.equal(await ev(() => window.__fd2Calls.length), 0, "must never send unresolved secret-font gibberish when Vision OFF");
+    assert.deepEqual(await ev(() => window.__fd2Sent), []);
+
+    // 2b. Vision ON with non-vision model deepseek-chat -> must refuse explicitly (no silent text fallback)
+    await p.locator("#visionEnabled").check();
+    await p.waitForTimeout(80);
+    await p.locator("#model").fill("deepseek-chat");
+    await click("go");
+    await wait("不支持图片题识别");
+    assert.equal(await ev(() => window.__fd2Calls.length), 0, "non-vision model must refuse canvas fallback");
+
+    // 2c. Vision ON with deepseek-flash -> renders local Canvas PNGs (stem + 2 options = 3 PNGs), zero gibberish in prompt, submits once!
+    await p.locator("#model").fill("deepseek-flash");
+    await click("go");
+    await wait("已点击提交");
+    const calls2c = await ev(() => window.__fd2Calls);
+    assert.equal(calls2c.length, 1, "all font-canvas fallback images for one question sent in ONE multimodal request");
+    const contentBlocks = calls2c[0].messages[1].content;
+    assert(Array.isArray(contentBlocks), "fallback must send multimodal content array");
+    const imgBlocks = contentBlocks.filter((b) => b.type === "image_url");
+    assert.equal(imgBlocks.length, 3, "expected 3 rendered PNGs (stem + option A + option B)");
+    for (const ib of imgBlocks) {
+      assert(ib.image_url.url.startsWith("data:image/png;base64,"), "each canvas fallback must be valid PNG data URL");
+      assert(ib.image_url.url.length > 400, "rendered PNG must be non-trivial image");
+    }
+    const textJoined = contentBlocks.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+    assert(!textJoined.includes("骉") && !textJoined.includes("羴"), "unresolved cipher chars must NEVER be sent in prompt text");
+    assert.deepEqual(await ev(() => window.__fd2Sent), ["A"]);
+  });
+
+  await test("FontDecrypt: 3. false-positive empty .font-cxsecret without @font-face passes normally; mid-flight font/text change blocks fallback submit", async () => {
+    // 3a. Page has .font-cxsecret class but NO @font-face (like Chaoxing medical English) -> normal plaintext
+    await open("quiz&cpi=fd3a");
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="fd3aq"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">1【单选题】<span class="font-cxsecret">没有加密字体的普通题干</span></div>' +
+        '<ul class="Zy_ulTop">' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after font-cxsecret">正常选项甲</a></li>' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after font-cxsecret">正常选项乙</a></li>' +
+        '</ul><input type="hidden" name="answer1" value=""></div><button type="submit" id="subFd3a">提交</button></form></div>';
+      window.__fd3aSent = [];
+      document.querySelectorAll(".Zy_ulTop > li").forEach((li, idx) => {
+        li.onclick = () => {
+          li.classList.add("check_answer");
+          document.querySelector('input[name="answer1"]').value = idx === 0 ? "A" : "B";
+        };
+      });
+      document.getElementById("subFd3a").onclick = (e) => {
+        e.preventDefault();
+        window.__fd3aSent.push(document.querySelector('input[name="answer1"]').value);
+      };
+      window.answer = { selected: ["o2"], uncertain: false };
+    });
+    await start("auto");
+    await wait("已点击提交");
+    assert.deepEqual(await ev(() => window.__fd3aSent), ["B"]);
+
+    // 3b. Mid-flight font replacement during Canvas vision fallback -> detected by verifyVisionImagesFresh, zero submit
+    const ttf1 = makeSyntheticSecretTtf([{ code: 0x9a89, x0: 155, y0: 155, x1: 755, y1: 755 }]);
+    const ttf2 = makeSyntheticSecretTtf([{ code: 0x9a89, x0: 210, y0: 210, x1: 810, y1: 810 }]);
+    await open("quiz&cpi=fd3b&clazzid=class1");
+    await p.evaluate(({ b1, b2 }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      const style = document.createElement("style");
+      style.id = "cxSecretStyle";
+      style.textContent =
+        `@font-face{font-family:'font-cxsecret';src:url('data:application/font-ttf;base64,${b1}') format('truetype');}` +
+        `.font-cxsecret{font-family:'font-cxsecret'!important;}`;
+      document.head.appendChild(style);
+      area.innerHTML =
+        '<div class="ans-job" id="fd3bq"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">1【单选题】<span class="font-cxsecret">含骉的题干</span></div>' +
+        '<ul class="Zy_ulTop">' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="A">A</span></div><a class="after">普通甲</a></li>' +
+        '<li role="radio" qid="1"><div><span class="num_option" data="B">B</span></div><a class="after">普通乙</a></li>' +
+        '</ul><input type="hidden" name="answer1" value=""></div><button type="submit" id="subFd3b">提交</button></form></div>';
+      window.__fd3bSent = 0;
+      document.getElementById("subFd3b").onclick = (e) => { e.preventDefault(); window.__fd3bSent++; };
+      GM.xmlHttpRequest = (o) => {
+        // Swap the secret font stylesheet mid-flight!
+        style.textContent =
+          `@font-face{font-family:'font-cxsecret';src:url('data:application/font-ttf;base64,${b2}') format('truetype');}` +
+          `.font-cxsecret{font-family:'font-cxsecret'!important;}`;
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", selected: ["o1"], uncertain: false }) } }],
+              }),
+            }),
+          20,
+        );
+        return { abort() {} };
+      };
+    }, { b1: ttf1.base64, b2: ttf2.base64 });
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.waitForTimeout(80);
+    await p.locator("#key").fill("sk-font-swap-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait(/已变化|发生变化/);
+    assert.equal(await ev(() => window.__fd3bSent), 0, "mid-flight secret font change must block submit");
+  });
+
+  await test("OptionalSkip: 1. unmarked optional videos/docs with hidden card trans-ques-text & top UEditor blank iframe skip straight to next tab / next chapter", async () => {
+    const cardUrl = (num, kid = "a") =>
+      `https://mooc1.chaoxing.com/mooc-ans/knowledge/cards?courseid=c1&knowledgeid=${kid}&num=${num}`;
+    const videoUrl = "https://mooc1.chaoxing.com/ananas/modules/video/index.html?v=test";
+    const cardHtml = (mode) => {
+      const hiddenWidget =
+        '<div class="trans-bottom" style="display:none"><div class="trans-question-box"><div class="trans-ques-text" contenteditable="true"></div></div></div>';
+      if (mode === "optVideos") {
+        return (
+          `<!doctype html><body><div class="ans-cc">` +
+          `<div class="ans-attach-ct videoContainer"><iframe class="ans-attach-online ans-insertvideo-online" src="${videoUrl}"></iframe></div>` +
+          `<div class="ans-attach-ct videoContainer"><iframe class="ans-attach-online ans-insertvideo-online" src="${videoUrl}"></iframe></div>` +
+          `</div>${hiddenWidget}</body>`
+        );
+      }
+      if (mode === "optText") {
+        return `<!doctype html><body><div class="ans-cc"><p>本页为纯说明文字与学习目标，无任务点。</p></div>${hiddenWidget}</body>`;
+      }
+      if (mode === "requiredJob") {
+        return (
+          `<!doctype html><body><div class="ans-cc">` +
+          `<div class="ans-attach-ct videoContainer"><span class="ans-job-icon" aria-label="任务点未完成"></span>` +
+          `<iframe class="ans-attach-online ans-insertvideo-online" jobid="j99" src="${videoUrl}"></iframe></div>` +
+          `</div>${hiddenWidget}</body>`
+        );
+      }
+      return `<!doctype html><body><div class="ans-cc"><p>第二章正文</p></div></body>`;
+    };
+    const videoFrameHtml = `<!doctype html><body><video></video></body>`;
+
+    // 1a. Multi-tab chapter: Tab 1 (optional videos + hidden contenteditable + top UEditor blank iframe) -> Tab 2 (optional text) -> Next Chapter!
+    await p?.context().close();
+    p = await (await browser.newContext()).newPage();
+    p.setDefaultTimeout(4500);
+    p.on("dialog", (d) => d.accept());
+    await p.route("**/*", (r) => {
+      const u = r.request().url();
+      if (u.startsWith(origin)) return r.fulfill({ contentType: "text/html", body: html });
+      if (u.startsWith("https://mooc1.chaoxing.com/mooc-ans/knowledge/cards")) {
+        const sp = new URL(u).searchParams;
+        const kid = sp.get("knowledgeid");
+        const num = sp.get("num");
+        if (kid === "b") return r.fulfill({ contentType: "text/html", body: cardHtml("chapterB") });
+        return r.fulfill({ contentType: "text/html", body: cardHtml(num === "0" ? "optVideos" : "optText") });
+      }
+      if (u.startsWith(videoUrl)) return r.fulfill({ contentType: "text/html", body: videoFrameHtml });
+      return r.abort();
+    });
+    await p.goto(origin + "?cpi=opt1");
+    await p.evaluate(({ u0, u1, ub }) => {
+      // Add realistic top-level UEditor about:blank iframe with body[contenteditable=true]
+      const ue = document.createElement("iframe");
+      ue.id = "ueditor_0";
+      document.body.appendChild(ue);
+      ue.contentDocument.open();
+      ue.contentDocument.write('<!doctype html><body class="view mac" contenteditable="true"></body>');
+      ue.contentDocument.close();
+
+      // Set chapter a remaining=0
+      const curNode = document.querySelector("[data-chapter-id=a]");
+      const rem = document.createElement("input");
+      rem.className = "jobUnfinishCount";
+      rem.value = "0";
+      curNode.appendChild(rem);
+
+      // Build 2-tab header + cards iframe
+      area.innerHTML =
+        '<div id="prev_tab"><ul class="prev_ul">' +
+        '<li id="tab0" class="active" title="其他学习视频">其他学习视频</li>' +
+        '<li id="tab1" title="课程思政">课程思政</li>' +
+        '</ul></div><iframe id="iframe" src="' + u0 + '"></iframe>';
+      window.__optTransitions = [];
+      const frame = document.getElementById("iframe");
+      document.getElementById("tab0").onclick = () => {
+        document.getElementById("tab0").className = "active";
+        document.getElementById("tab1").className = "";
+        frame.src = u0;
+        window.__optTransitions.push("tab0");
+      };
+      document.getElementById("tab1").onclick = () => {
+        document.getElementById("tab0").className = "";
+        document.getElementById("tab1").className = "active";
+        frame.src = u1;
+        window.__optTransitions.push("tab1");
+      };
+      const chB = document.querySelector("[data-chapter-id=b]");
+      chB.onclick = () => {
+        curNode.classList.remove("posCatalog_active");
+        chB.classList.add("posCatalog_active");
+        frame.src = ub;
+        window.__optTransitions.push("chapter-b");
+      };
+    }, { u0: cardUrl(0, "a"), u1: cardUrl(1, "a"), ub: cardUrl(0, "b") });
+    await p.waitForTimeout(150);
+    await inject();
+    await click("go");
+    await p.waitForFunction(() => window.__optTransitions.includes("chapter-b"), null, { timeout: 4500 });
+    assert.deepEqual(
+      await ev(() => window.__optTransitions),
+      ["tab1", "chapter-b"],
+      "unmarked optional video tab must skip straight to next tab and then next chapter",
+    );
+
+    // 1b. Single-tab chapter (no tabs) with unmarked optional videos + directory remaining=0 -> skips straight to next chapter
+    await p.goto(origin + "?cpi=opt2");
+    await p.evaluate(({ u0, ub }) => {
+      const ue = document.createElement("iframe");
+      ue.id = "ueditor_0";
+      document.body.appendChild(ue);
+      ue.contentDocument.open();
+      ue.contentDocument.write('<!doctype html><body class="view mac" contenteditable="true"></body>');
+      ue.contentDocument.close();
+
+      const curNode = document.querySelector("[data-chapter-id=a]");
+      const rem = document.createElement("input");
+      rem.className = "jobUnfinishCount";
+      rem.value = "0";
+      curNode.appendChild(rem);
+
+      area.innerHTML = '<iframe id="iframe" src="' + u0 + '"></iframe>';
+      window.__optSingleNext = 0;
+      const chB = document.querySelector("[data-chapter-id=b]");
+      chB.onclick = () => {
+        curNode.classList.remove("posCatalog_active");
+        chB.classList.add("posCatalog_active");
+        document.getElementById("iframe").src = ub;
+        window.__optSingleNext++;
+      };
+    }, { u0: cardUrl(0, "a"), ub: cardUrl(0, "b") });
+    await p.waitForTimeout(150);
+    await inject();
+    await click("go");
+    await p.waitForFunction(() => window.__optSingleNext === 1, null, { timeout: 4500 });
+    assert.equal(await ev(() => window.__optSingleNext), 1, "single-tab unmarked optional chapter must advance to next chapter");
+
+    // 1c. Safety control: required job with .ans-job-icon + jobid must NEVER be treated as optional!
+    await p.route("https://mooc1.chaoxing.com/mooc-ans/knowledge/cards*", (r) =>
+      r.fulfill({ contentType: "text/html", body: cardHtml("requiredJob") }),
+    );
+    await p.goto(origin + "?cpi=opt3");
+    await p.evaluate(({ u0 }) => {
+      const curNode = document.querySelector("[data-chapter-id=a]");
+      const rem = document.createElement("input");
+      rem.className = "jobUnfinishCount";
+      rem.value = "1";
+      curNode.appendChild(rem);
+      area.innerHTML =
+        '<div id="prev_tab"><ul class="prev_ul">' +
+        '<li id="tab0" class="active">必做视频</li><li id="tab1">其他</li>' +
+        '</ul></div><iframe id="iframe" src="' + u0 + '"></iframe>';
+      window.__optReqSkipped = 0;
+      document.getElementById("tab1").onclick = () => { window.__optReqSkipped++; };
+    }, { u0: cardUrl(0, "a") });
+    await p.waitForTimeout(150);
+    await inject();
+    await click("diag");
+    const diag3 = await p.locator("#info").textContent();
+    assert(diag3.includes("任务 1"), "required job must still be detected as 1 task: " + diag3);
+    assert(!diag3.includes("本页无任务点"), "required job must NOT be treated as optional");
+  });
+
+  await test("BlankQuiz: 1. mixed text+inline-formula-image fill-in-the-blank with UEditor sync, multi-blank text, declared-count mismatch & prefilled preservation", async () => {
+    const f1 = makeTestPng(20, 40, 180);
+    const f2 = makeTestPng(180, 40, 20);
+    const f3 = makeTestPng(20, 160, 40);
+
+    // 1a. Mixed text + 3 inline formula images fill-in-the-blank inside real /mooc-ans/work/doHomeWorkNew iframe (mirrors 2.2 Q3) with UEditor sync
+    const workUrl = "https://mooc1.chaoxing.com/mooc-ans/work/doHomeWorkNew?courseId=c1&knowledgeid=a&jobid=work-blk1";
+    const workHtml =
+      `<!doctype html><head><title>章节测验</title></head><body><form id="form1" data-total="1">` +
+      `<div class="TiMu newTiMu">` +
+      `<div class="Zy_TItle"><span class="newZy_TItle">【填空题】</span><p>已知<img src="${f1.dataUrl}" width="32" height="21">,将<img src="${f2.dataUrl}" width="51" height="21">____(填左移或右移)可得<img src="${f3.dataUrl}" width="65" height="24">。</p></div>` +
+      `<div class="blankItemDiv"><span class="tiankong">第1空：</span>` +
+      `<iframe id="ueditor_0"></iframe>` +
+      `<textarea name="answerEditor4015363411" id="answerEditor4015363411" style="display:none"></textarea>` +
+      `</div>` +
+      `<input type="hidden" name="tiankongsize401536341" value="1">` +
+      `<input type="hidden" name="answertype401536341" value="2">` +
+      `</div><button type="submit" id="subBlk1">提交</button></form>` +
+      `<script>` +
+      `const ueFrame = document.getElementById("ueditor_0");` +
+      `ueFrame.contentDocument.body.contentEditable = "true"; ueFrame.contentDocument.body.innerHTML = '<p><br></p>';` +
+      `const ta = document.getElementById("answerEditor4015363411");` +
+      `window.UE = { instants: { ueditorInstant0: { key: "answerEditor4015363411", textarea: ta, setContent(h){ ueFrame.contentDocument.body.innerHTML = h; }, sync(){ ta.value = ueFrame.contentDocument.body.innerHTML; } } } };` +
+      `document.getElementById("subBlk1").onclick = (e) => { e.preventDefault(); window.top.__blk1Submitted.push(ta.value); };` +
+      `</script></body>`;
+    await p?.context().close();
+    p = await (await browser.newContext()).newPage();
+    p.setDefaultTimeout(4500);
+    p.on("dialog", (d) => d.accept());
+    await p.route("**/*", (r) => {
+      const u = r.request().url();
+      if (u.startsWith(origin)) return r.fulfill({ contentType: "text/html", body: html });
+      if (u.startsWith(workUrl)) return r.fulfill({ contentType: "text/html", body: workHtml });
+      return r.abort();
+    });
+    await p.goto(origin + "?quiz&cpi=blk1&clazzid=class1");
+    await p.evaluate(({ wUrl }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        `<div class="ans-attach-ct"><span class="ans-job-icon" aria-label="任务点未完成"></span>` +
+        `<iframe class="ans-attach-work" jobid="work-blk1" src="${wUrl}"></iframe></div>`;
+      window.__blk1Payloads = [];
+      window.__blk1Submitted = [];
+      GM.xmlHttpRequest = (o) => {
+        window.__blk1Payloads.push(JSON.parse(o.data));
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", blanks: ["右移"], uncertain: false, explanation: "由平移性质可得右移" }) } }],
+                usage: { prompt_tokens: 260, completion_tokens: 20, total_tokens: 280 },
+              }),
+            }),
+          15,
+        );
+        return { abort() {} };
+      };
+    }, { wUrl: workUrl });
+    await p.waitForTimeout(150);
+    await inject();
+
+    // Vision OFF -> blocks image blank question safely with 0 requests
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-blank-test-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("含图片，请手动作答");
+    assert.equal(await ev(() => window.__blk1Payloads.length), 0);
+
+    // Vision ON -> sends 3 inline formula images in exact order with stem text, fills UEditor, syncs textarea, submits once!
+    await p.locator("#visionEnabled").check();
+    await p.waitForTimeout(80);
+    await click("go");
+    await wait("已点击提交");
+    const payloads = await ev(() => window.__blk1Payloads);
+    assert.equal(payloads.length, 1);
+    const blocks = payloads[0].messages[1].content;
+    assert(Array.isArray(blocks));
+    assert.deepEqual(
+      blocks.filter((x) => x.type === "image_url").map((x) => x.image_url.url),
+      [f1.dataUrl, f2.dataUrl, f3.dataUrl],
+      "inline formula images must be sent in exact DOM order",
+    );
+    assert.deepEqual(await ev(() => window.__blk1Submitted), ["<p>右移</p>"]);
+
+    // 1b. Pure-text 2-blank question works WITHOUT Vision enabled, and declared-count mismatch blocks safely
+    await open("quiz&cpi=blk2");
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="blk2q"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">1【填空题】欧拉公式连接了____与____。</div>' +
+        '<div class="blankItemDiv"><span class="tiankong">第1空：</span><input type="text" name="answerEditor21" value=""></div>' +
+        '<div class="blankItemDiv"><span class="tiankong">第2空：</span><input type="text" name="answerEditor22" value=""></div>' +
+        '<input type="hidden" name="tiankongsize2" value="2"></div><button type="submit" id="subBlk2">提交</button></form></div>';
+      window.__blk2Submitted = [];
+      document.getElementById("subBlk2").onclick = (e) => {
+        e.preventDefault();
+        window.__blk2Submitted.push([
+          document.querySelector('input[name="answerEditor21"]').value,
+          document.querySelector('input[name="answerEditor22"]').value,
+        ]);
+      };
+      GM.xmlHttpRequest = (o) => {
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", blanks: ["指数函数", "三角函数"], uncertain: false, explanation: "欧拉公式" }) } }],
+              }),
+            }),
+          15,
+        );
+        return { abort() {} };
+      };
+    });
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-blank-pure-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("已点击提交");
+    assert.deepEqual(await ev(() => window.__blk2Submitted), [["指数函数", "三角函数"]]);
+
+    // 1c. Declared tiankongsize mismatch (says 3, only 2 inputs) -> blocked with 0 submits
+    await open("quiz&cpi=blk3");
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="blk3q"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">1【填空题】空数不符测试</div>' +
+        '<div class="blankItemDiv"><span class="tiankong">第1空：</span><input type="text" name="answerEditor31" value=""></div>' +
+        '<div class="blankItemDiv"><span class="tiankong">第2空：</span><input type="text" name="answerEditor32" value=""></div>' +
+        '<input type="hidden" name="tiankongsize3" value="3"></div><button type="submit" id="subBlk3">提交</button></form></div>';
+      window.__blk3Sub = 0;
+      document.getElementById("subBlk3").onclick = (e) => { e.preventDefault(); window.__blk3Sub++; };
+    });
+    await start("auto");
+    await wait("与表单声明（3 空）不一致");
+    assert.equal(await ev(() => window.__blk3Sub), 0);
+
+    // 1d. Pre-filled blank question preserves user's answer with 0 API calls
+    await open("quiz&cpi=blk4");
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="blk4q"><form class="chapter-practice" data-total="1">' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">1【填空题】用户已填好的填空题</div>' +
+        '<div class="blankItemDiv"><span class="tiankong">第1空：</span><input type="text" name="answerEditor41" value="手写答案"></div>' +
+        '<input type="hidden" name="tiankongsize4" value="1"></div><button type="submit" id="subBlk4">提交</button></form></div>';
+      window.__blk4Calls = 0;
+      window.__blk4Sub = [];
+      GM.xmlHttpRequest = () => { window.__blk4Calls++; return { abort() {} }; };
+      document.getElementById("subBlk4").onclick = (e) => {
+        e.preventDefault();
+        window.__blk4Sub.push(document.querySelector('input[name="answerEditor41"]').value);
+      };
+    });
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-blank-pref-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("已点击提交");
+    assert.equal(await ev(() => window.__blk4Calls), 0, "pre-filled blank must not call API");
+    assert.deepEqual(await ev(() => window.__blk4Sub), ["手写答案"]);
+
+    // 1e. Chaoxing CDN non-standard Content-Type: image/jpg + 24-hex ObjectId PNG + /star4/<id>/origin.jpg path
+    const urlJpgStar4 = "https://p.ananas.chaoxing.com/star4/2696f013c1cf4503216e0266e12a77e1/origin.jpg";
+    const urlPng24 = "https://p.ananas.chaoxing.com/star3/origin/571c66dae4b0578413da8b78.png";
+    await p?.context().close();
+    p = await (await browser.newContext()).newPage();
+    p.setDefaultTimeout(4500);
+    p.on("dialog", (d) => d.accept());
+    await p.route("**/*", (r) => {
+      const u = r.request().url();
+      if (u.startsWith(origin)) return r.fulfill({ contentType: "text/html", body: html });
+      if (u === urlJpgStar4) {
+        return r.fulfill({
+          status: 200,
+          headers: { "content-type": "image/jpg", "access-control-allow-origin": "*" },
+          body: f1.bytes,
+        });
+      }
+      if (u === urlPng24) {
+        return r.fulfill({
+          status: 200,
+          headers: { "content-type": "image/png", "access-control-allow-origin": "*" },
+          body: f2.bytes,
+        });
+      }
+      return r.abort();
+    });
+    await p.goto(origin + "?quiz&cpi=blk5&clazzid=class1");
+    await p.evaluate(({ uJpg, uPng }) => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="blk5q"><form class="chapter-practice" data-total="1">' +
+        `<div class="TiMu newTiMu"><div class="Zy_TItle">1【填空题】波形<img src="${uJpg}" width="20" height="20">与公式<img src="${uPng}" width="20" height="20"></div>` +
+        '<div class="blankItemDiv"><span class="tiankong">第1空：</span><input type="text" name="answerEditor51" value=""></div>' +
+        '<input type="hidden" name="tiankongsize5" value="1"></div><button type="submit" id="subBlk5">提交</button></form></div>';
+      window.__blk5SentImgs = [];
+      window.__blk5Sub = [];
+      document.getElementById("subBlk5").onclick = (e) => {
+        e.preventDefault();
+        window.__blk5Sub.push(document.querySelector('input[name="answerEditor51"]').value);
+      };
+      GM.xmlHttpRequest = (o) => {
+        const body = JSON.parse(o.data);
+        window.__blk5SentImgs = body.messages[1].content.filter((x) => x.type === "image_url").map((x) => x.image_url.url);
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", blanks: ["右移"], uncertain: false }) } }],
+              }),
+            }),
+          15,
+        );
+        return { abort() {} };
+      };
+    }, { uJpg: urlJpgStar4, uPng: urlPng24 });
+    await p.waitForTimeout(150);
+    await inject();
+    await p.locator("summary").first().click();
+    await p.locator("#visionEnabled").check();
+    await p.waitForTimeout(80);
+    await p.locator("#key").fill("sk-blank-cdn-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("已点击提交");
+    assert.equal(await ev(() => window.__blk5SentImgs.length), 2, "both image/jpg 301->star4 and 24-hex PNG must be read via anonymous CORS");
+    assert.deepEqual(await ev(() => window.__blk5Sub), ["右移"]);
   });
 } finally {
   await browser.close();

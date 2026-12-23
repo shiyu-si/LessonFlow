@@ -8,7 +8,7 @@
 
 | 阶段 | 状态 | 说明与证据 |
 | --- | --- | --- |
-| **阶段 1 · 资源校验** | **已通过（本地模拟）** | `npm run build:extension`（含 `swiftc -swift-version 5` 双目标零警告类型检查、`project.yml` 不覆盖模板校验、`host_permissions` 防扩张校验与 `pan-yz.chaoxing.com/screen/*` 权限校验）、`npm run test:extension`（11 项桥接/双受限通道/原生查看脱敏/`doc-frame-bridge` 单测 + 7 项 WebKit 端到端测试 + 5 项隔离模拟工具链脚本与 `.appex` 包完整性测试）与 18/18 `KeychainStoreTests`（含 13 项模拟 LocalAuthentication、R1/R4/R5/R6、A→B→A 轮换与双实例并发消费测试）全部通过。 |
+| **阶段 1 · 资源校验** | **已通过（本地模拟）** | `npm run build:extension`（含 `swiftc -swift-version 5` 双目标零警告类型检查、`project.yml` 不覆盖模板校验、`host_permissions` 防扩张校验与 `pan-yz.chaoxing.com/screen/*` 权限校验）、`npm run test:extension`（12 项桥接/双受限通道/多模态图像透传与 Base64 脱敏/原生查看脱敏/`doc-frame-bridge` 单测 + 8 项 WebKit 端到端测试 + 5 项隔离模拟工具链脚本与 `.appex` 包完整性测试）与 18/18 `KeychainStoreTests`（含 13 项模拟 LocalAuthentication、R1/R4/R5/R6、A→B→A 轮换与双实例并发消费测试）全部通过。 |
 | **阶段 2 · 编译通过** | **待完整 Xcode 机执行** | 本机仅安装 Command Line Tools（`xcodebuild`、`xcrun safari-web-extension-packager`、`xcodegen` 均缺失，详见 `npm run check:toolchain`）。已交付双目标 `project.yml`、`Info.plist.template`、`Extension-Info.plist.template`、双份 `.entitlements`、`LessonFlow.xcconfig.template` 及可复现脚本 `scripts/generate-xcode-project.sh`、`scripts/package-macos.sh`。 |
 | **阶段 3 · 实机加载** | **待真机 Safari 验证** | 需在完整 Xcode 机完成 Debug 构建后，于真实 Safari 核验宿主启动、`.appex` 启用、网站授权、真机系统钥匙串读写与学习通实页（含 4.2 双 PDF + 插图页面）。 |
 | **阶段 4 · 可对外分发** | **待签名证书与公证授权** | 需使用用户本人的 `Developer ID Application` 证书完成 inside-out 签名、Hardened Runtime、时间戳、`notarytool` 公证、`stapler` 装订、`spctl` 检查及第二台全新 Mac 实测。 |
@@ -26,13 +26,13 @@
 | **Host App Bundle ID** | `local.lessonflow.macos.host` | macOS 宿主应用与 `background.js` 调用 `sendNativeMessage` 的 `NATIVE_APP_ID` |
 | **Extension Bundle ID** | `local.lessonflow.macos.host.Extension` | 嵌入宿主的 Safari Web Extension（`.appex`），宿主通过 `Info.plist` 的 `LFExtensionBundleIdentifier` 查询其启用状态并打开 Safari 扩展设置 |
 | **扩展点与主类** | `com.apple.Safari.web-extension` / `$(PRODUCT_MODULE_NAME).SafariWebExtensionHandler` | 定义于 `macos-host/Extension-Info.plist.template` |
-| **最低系统版本 / 版本号 / Swift** | macOS `13.0` / `1.0.1`（Build `2`） / `SWIFT_VERSION = 5` | 同步于 `config.json`、`manifest.json`、`popup.html`、`project.yml`、`LessonFlow.xcconfig.template`，且已通过 `swiftc -swift-version 5 -typecheck` 校验 |
+| **最低系统版本 / 版本号 / Swift** | macOS `13.0` / `1.0.6`（Build `7`） / `SWIFT_VERSION = 5` | 同步于 `config.json`、`manifest.json`、`popup.html`、`project.yml`、`LessonFlow.xcconfig.template`，且已通过 `swiftc -swift-version 5 -typecheck` 校验 |
 | **Keychain Service** | `local.lessonflow.deepseek` | 写入两端 `Info.plist` 的 `LFKeychainService` |
 | **共享钥匙串访问组** | `$(AppIdentifierPrefix)local.lessonflow.macos.shared` | 双份 `.entitlements`（`LessonFlowHost.entitlements` / `LessonFlowExtension.entitlements`）与两端 `Info.plist` 声明一致，确保签名后宿主与扩展访问同一共享钥匙串组 |
 | **Data Protection Keychain** | `kSecUseDataProtectionKeychain: true` + `kSecAttrAccessGroup` | macOS 上仅在同时开启 Data Protection Keychain 时 `kSecAttrAccessGroup` 生效；`KeychainStore.swift` 优先 `SecItemUpdate`，更新失败绝不删除旧值 |
 | **Safari 多配置隔离** | `SFExtensionProfileKey`（macOS 14+ `UUID`） | `SafariWebExtensionHandler.swift` 提取配置 UUID，由 `KeychainStore` 按 `profile:<uuid>::<account>` 隔离不同 Safari 配置（默认配置为 `nil`）；宿主清除按钮执行全配置 `clearAll(allProfiles: true)`，单配置扩展弹窗仅清除当前配置 |
 | **双目标源码边界** | `LessonFlowApp.swift` 与 `KeyRevealController.swift` 仅宿主、`SafariWebExtensionHandler.swift` 仅扩展、`KeychainStore.swift` 双目标共享、`KeychainStoreTests.swift` 严格排除于发行包外 | 定义于 `macos-host/project.yml` 并由 `build-extension.mjs` 与 `package-macos.sh` 双重校验 |
-| **双受限 DeepSeek 网络通道** | 仅放行 `POST https://api.deepseek.com/chat/completions` 与 `GET https://api.deepseek.com/user/balance`（无请求体、`redirect: "error"`） | 定义于 `config.json` 与 `resources/background.js`，拒绝其他任意方法、域名、路径、查询参数或 3xx 跳转 |
+| **双受限 DeepSeek 网络通道** | 仅放行 `POST https://api.deepseek.com/chat/completions`（支持纯文字与 `deepseek-flash` 多模态内联 Base64 `image_url`）与 `GET https://api.deepseek.com/user/balance`（无请求体、`redirect: "error"`），错误日志自动剥离 Base64 图像数据与密钥 | 定义于 `config.json` 与 `resources/background.js`，拒绝其他任意方法、域名、路径、查询参数或 3xx 跳转，不新增任何域名或跨域图片代理权限 |
 | **macOS 原生完整密钥查看（1C）** | 扩展发起 60 秒单次非密文票据（按独立账户 `reveal-ticket:<requestId>` 存储并附带跨进程单调序号，绑定非空用户槽、Safari 配置、完整 SHA-256 摘要与原生写实例版本 `v1:<full-sha256>:<uuid>`），宿主点击严格绑定界面已确认请求，经 `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` 每次重新认证、消费指定票据后再次复核当前密钥实例与有效期，仅在原生窗口展示 10 秒 | `KeychainStore.swift` + `KeyRevealController.swift` + `LessonFlowApp.swift`；认证期间及展示期间发生失焦/切后台/锁屏/关窗/换钥立即作废并隐藏，消费仅作用于目标请求账户且复核序号，冲突时保留新请求并拒绝已失效请求 |
 
 ### 图标资源
@@ -78,7 +78,7 @@
 
 #### 回退到 Userscripts 版
 1. 按上述步骤停用并退出独立扩展 `LessonFlow.app`。
-2. 重新启用 Userscripts 扩展中的 `LessonFlow.user.js`（或 `dist/LessonFlow-v1.0.1.user.js`）。
+2. 重新启用 Userscripts 扩展中的 `LessonFlow.user.js`（或 `dist/LessonFlow-v1.0.6.user.js`）。
 3. 刷新学习通课程页，原 Userscripts 扩展存储中的偏好与设置即可继续使用（如先前未在 Userscripts 中主动删除）。
 
 ---
@@ -142,8 +142,8 @@ NOTARY_PROFILE="<keychain-notary-profile>" \
 
 产物统一输出至 `build/release/`（位于 `.gitignore` 内，不提交进 Git）：
 - Debug 应用：`build/release/debug/LessonFlow.app`
-- Release 归档与提取应用：`build/release/LessonFlow-v1.0.1.xcarchive`、`build/release/LessonFlow.app`
-- 最终分发压缩包与镜像：`build/release/LessonFlow-macOS-v1.0.1.zip`、`build/release/LessonFlow-macOS-v1.0.1.dmg`
+- Release 归档与提取应用：`build/release/LessonFlow-v1.0.6.xcarchive`、`build/release/LessonFlow.app`
+- 最终分发压缩包与镜像：`build/release/LessonFlow-macOS-v1.0.6.zip`、`build/release/LessonFlow-macOS-v1.0.6.dmg`
 - 校验清单：`build/release/SHA256SUMS.txt`（在 `--mode notarize` 中基于公证装订后的最终 ZIP/DMG 重新计算）
 
 参考文档：
