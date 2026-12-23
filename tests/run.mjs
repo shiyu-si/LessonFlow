@@ -8693,6 +8693,95 @@ try {
     await wait("已点击提交");
     assert.equal(await ev(() => window.__blk5SentImgs.length), 2, "both image/jpg 301->star4 and 24-hex PNG must be read via anonymous CORS");
     assert.deepEqual(await ev(() => window.__blk5Sub), ["右移"]);
+
+    // 1f. Chaoxing 2.4 collapsed multi-blank UI (.InpDIV visible + .textDIV display:none UEditor iframe)
+    const collapsedWorkHtml =
+      "<!doctype html><html><head><meta charset=utf-8></head><body>" +
+      '<div class="ans-job" id="blk6q"><form class="chapter-practice" data-total="1">' +
+      '<div class="TiMu newTiMu"><div class="Zy_TItle"><span class="newZy_TItle">【填空题】</span><p>系统 r(t)=e(2t) 为____(填线性或非线性)系统、____(填时变或时不变)系统、____(填因果或非因果)系统。</p></div>' +
+      [1, 2, 3]
+        .map(
+          (n) =>
+            `<div class="blankItemDiv"><span class="font14 tiankong">第${n}空：</span>` +
+            `<div class="blankItemInp"><div id="inpDiv60${n}" class="InpDIV" style="display:block;width:300px;height:32px"></div>` +
+            `<div class="textDIV" style="display:none"><iframe id="ueditor_c${n}" src="about:blank"></iframe>` +
+            `<textarea id="answerEditor60${n}" name="answerEditor60${n}" style="display:none"></textarea></div></div></div>`,
+        )
+        .join("") +
+      '<input type="hidden" name="tiankongsize60" value="3"></div>' +
+      '<button type="submit" id="subBlk6">提交</button></form></div>' +
+      "<script>" +
+      "window.UE = { instants: {} };" +
+      "[1,2,3].forEach(function(n){" +
+      "  var fr = document.getElementById('ueditor_c' + n);" +
+      "  var ta = document.getElementById('answerEditor60' + n);" +
+      "  var inp = document.getElementById('inpDiv60' + n);" +
+      "  fr.contentDocument.body.contentEditable = 'true';" +
+      "  fr.contentDocument.body.className = 'view';" +
+      "  var listeners = {};" +
+      "  var inst = {" +
+      "    key: 'answerEditor60' + n," +
+      "    textarea: ta," +
+      "    addListener: function(ev, fn){ (listeners[ev] = listeners[ev] || []).push(fn); }," +
+      "    fireEvent: function(ev){ (listeners[ev] || []).forEach(function(fn){ fn(); }); }," +
+      "    getContent: function(){ return fr.contentDocument.body.innerHTML; }," +
+      "    setContent: function(h){ fr.contentDocument.body.innerHTML = h; }," +
+      "    sync: function(){ ta.value = fr.contentDocument.body.innerHTML; }" +
+      "  };" +
+      "  inst.addListener('contentChange', function(){ inp.innerHTML = inst.getContent(); });" +
+      "  window.UE.instants['ueditorInstant' + (n - 1)] = inst;" +
+      "});" +
+      "window.__blk6Submitted = [];" +
+      "document.getElementById('subBlk6').onclick = function(e){" +
+      "  e.preventDefault();" +
+      "  window.__blk6Submitted = [1,2,3].map(function(n){ return document.getElementById('answerEditor60' + n).value; });" +
+      "};" +
+      "</script></body></html>";
+    await p?.context().close();
+    p = await (await browser.newContext()).newPage();
+    p.setDefaultTimeout(4500);
+    p.on("dialog", (d) => d.accept());
+    await p.route("**/*", (r) => {
+      const u = r.request().url();
+      if (u.includes("/mooc-ans/work/doHomeWorkNew"))
+        return r.fulfill({ contentType: "text/html", body: collapsedWorkHtml });
+      if (u.startsWith(origin)) return r.fulfill({ contentType: "text/html", body: html });
+      return r.abort();
+    });
+    await p.goto(origin + "?quiz&cpi=blk6&clazzid=class1");
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML = '<iframe id="workFrame6" src="/mooc-ans/work/doHomeWorkNew?workId=blk6" style="width:760px;height:680px;border:0"></iframe>';
+      GM.xmlHttpRequest = (o) => {
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id: "q1", blanks: ["线性", "时变", "非因果"], uncertain: false }) } }],
+              }),
+            }),
+          15,
+        );
+        return { abort() {} };
+      };
+    });
+    await p.waitForTimeout(250);
+    await inject();
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-blank-collapsed-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("go");
+    await wait("已点击提交");
+    const blk6Res = await ev(() => {
+      const w = document.getElementById("workFrame6").contentWindow;
+      return {
+        submitted: w.__blk6Submitted,
+        previews: [1, 2, 3].map((n) => w.document.getElementById("inpDiv60" + n).innerText.trim()),
+      };
+    });
+    assert.deepEqual(blk6Res.submitted, ["<p>线性</p>", "<p>时变</p>", "<p>非因果</p>"]);
+    assert.deepEqual(blk6Res.previews, ["线性", "时变", "非因果"], "collapsed .InpDIV preview must mirror UEditor content via contentChange");
   });
 } finally {
   await browser.close();

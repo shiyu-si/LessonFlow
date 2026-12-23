@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         课序 · LessonFlow
 // @namespace    lessonflow.local
-// @version      1.0.6
+// @version      1.0.7
 // @description  按平台确认的顺序播放课程并协助处理章节练习
 // @match        https://*.chaoxing.com/mycourse/studentstudy*
 // @match        https://*.chaoxing.com/mooc2-ans/mycourse/studentstudy*
@@ -1227,7 +1227,7 @@ pre{
   main{padding:8px 10px 10px}
   button{padding:5px 8px;font-size:12.5px}
 }
-</style><section role="region" aria-label="课序 LessonFlow 控制面板" data-open="false"><header title="按住标题栏可拖动面板"><div class="brand"><b>课序</b><span class="ver">1.0.6</span></div><small id="state" data-tone="idle">待机</small><button id="pause" hidden aria-label="暂停当前运行">暂停</button><button id="fold" aria-expanded="false">展开</button></header>
+</style><section role="region" aria-label="课序 LessonFlow 控制面板" data-open="false"><header title="按住标题栏可拖动面板"><div class="brand"><b>课序</b><span class="ver">1.0.7</span></div><small id="state" data-tone="idle">待机</small><button id="pause" hidden aria-label="暂停当前运行">暂停</button><button id="fold" aria-expanded="false">展开</button></header>
 <main hidden><b id="title">LessonFlow</b><div class="scopes"><span class="chip" id="pageScope">当前页：未扫描</span><span class="chip" id="chapterScope">整节：待检测</span></div><div id="currentTaskLine"></div><div id="notifyBanner" hidden role="status"></div><div class="media-card"><progress hidden></progress><div id="time"></div><small id="rateInfo"></small><small id="speedHint"></small><div class="btn-row"><button id="picture" hidden>画中画</button></div><small id="pictureHint"></small></div><div id="note" aria-live="polite" data-tone="info">点击开始，按顺序处理当前课程</div>
 <nav><button id="go">开始</button><button id="stop">停止</button><button id="diag">页面诊断</button></nav><button id="cancelled" hidden>已取消弹窗，解除本卷提交锁</button><div id="diagMeta"></div><pre id="info"></pre><div class="diag-actions"><button id="repeatFill" hidden>用原文测试简答题回填，不提交</button><button id="export" hidden>导出诊断</button></div>
 <details><summary>设置</summary>
@@ -7528,7 +7528,20 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
           (item.querySelector(".tiankong")?.innerText || "")
             .replace(/[:：\s]+$/g, "")
             .trim() || "第" + (k + 1) + "空";
-        const frame = one(all(item, "iframe").filter(visible));
+        const previewDiv = one(all(item, ".InpDIV, .inpDiv"));
+        const previewVisible = Boolean(previewDiv && visible(previewDiv));
+        const hiddenTextarea = one(
+          all(item, "textarea").filter((ta) =>
+            /^answer/i.test((ta.getAttribute("name") || ta.id || "").trim()),
+          ),
+        );
+        let frame = one(all(item, "iframe").filter(visible));
+        if (!frame && previewVisible && hiddenTextarea) {
+          const collapsedFrames = all(item, ".textDIV iframe, iframe").filter(
+            (f) => Boolean(answerBody(f)),
+          );
+          if (collapsedFrames.length === 1) frame = collapsedFrames[0];
+        }
         const editor =
           answerBody(frame) ||
           one(all(item, "[contenteditable=true]").filter(visible));
@@ -7540,15 +7553,8 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
               ).filter(visible),
             )
           : null;
-        const hiddenTextarea = one(
-          all(item, "textarea").filter(
-            (ta) =>
-              ta !== visInput &&
-              /^answer/i.test(
-                (ta.getAttribute("name") || ta.id || "").trim(),
-              ),
-          ),
-        );
+        const boundTextarea =
+          hiddenTextarea && hiddenTextarea !== visInput ? hiddenTextarea : null;
         if (!editor && !visInput) {
           return {
             ok: false,
@@ -7567,8 +7573,10 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
           };
         }
         if (
-          editor &&
-          editor.querySelector("img,video,audio,object,iframe,table,svg,math")
+          (editor &&
+            editor.querySelector("img,video,audio,object,iframe,table,svg,math")) ||
+          (previewVisible &&
+            previewDiv.querySelector("img,video,audio,object,iframe,table,svg,math"))
         ) {
           return {
             ok: false,
@@ -7577,12 +7585,14 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         }
         blanks.push({
           label,
+          frame: frame || null,
+          previewDiv: previewDiv || null,
           editor: editor || null,
           input: visInput || null,
-          textarea: hiddenTextarea || null,
+          textarea: boundTextarea,
           submitName:
             (
-              hiddenTextarea?.getAttribute("name") ||
+              boundTextarea?.getAttribute("name") ||
               visInput?.getAttribute("name") ||
               ""
             ).trim(),
@@ -7664,8 +7674,14 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
     return { ok: true, blanks };
   }
   function readBlankSlotState(slot, qNo, slotIdx) {
+    const edVisible = !slot.frame || visible(slot.frame);
+    const rawEd = slot.editor
+      ? edVisible
+        ? slot.editor.innerText || slot.editor.textContent || ""
+        : slot.editor.textContent || slot.editor.innerText || ""
+      : "";
     const uiVal = slot.editor
-      ? (slot.editor.innerText || "")
+      ? rawEd
           .replace(/[\u200B\uFEFF]/g, "")
           .trim()
           .replace(/\s+/g, " ")
@@ -7673,6 +7689,32 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
           .replace(/[\u200B\uFEFF]/g, "")
           .trim()
           .replace(/\s+/g, " ");
+    const prevVal =
+      slot.previewDiv && visible(slot.previewDiv)
+        ? stripHtmlToPlain(slot.previewDiv.innerHTML)
+        : "";
+    if (prevVal && uiVal && prevVal !== uiVal) {
+      return {
+        ok: false,
+        reason:
+          "第 " +
+          qNo +
+          " 题" +
+          (slot.label || "第" + (slotIdx + 1) + "空") +
+          "预览区与编辑区内容不一致",
+      };
+    }
+    if (!uiVal && prevVal) {
+      return {
+        ok: false,
+        reason:
+          "第 " +
+          qNo +
+          " 题" +
+          (slot.label || "第" + (slotIdx + 1) + "空") +
+          "存在未同步的已有内容",
+      };
+    }
     if (slot.textarea) {
       const taVal = stripHtmlToPlain(slot.textarea.value);
       if (uiVal && taVal && uiVal !== taVal) {
@@ -7744,6 +7786,14 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         try {
           ueInst.setContent("<p>" + escaped + "</p>");
           if (typeof ueInst.sync === "function") ueInst.sync();
+          if (
+            slot.previewDiv &&
+            visible(slot.previewDiv) &&
+            stripHtmlToPlain(slot.previewDiv.innerHTML) !== clean &&
+            typeof ueInst.fireEvent === "function"
+          ) {
+            ueInst.fireEvent("contentChange");
+          }
           return;
         } catch {}
       }

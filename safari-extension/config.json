@@ -1,8 +1,8 @@
 {
   "appName": "LessonFlow",
   "displayName": "课序 · LessonFlow",
-  "version": "1.0.6",
-  "buildNumber": "7",
+  "version": "1.0.7",
+  "buildNumber": "8",
   "minimumMacOS": "13.0",
   "hostBundleId": "local.lessonflow.macos.host",
   "extensionBundleId": "local.lessonflow.macos.host.Extension",
