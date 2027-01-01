@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         课序 · LessonFlow
 // @namespace    lessonflow.local
-// @version      1.0.8
+// @version      1.0.9
 // @description  按平台确认的顺序播放课程并协助处理章节练习
 // @match        https://*.chaoxing.com/mycourse/studentstudy*
 // @match        https://*.chaoxing.com/mooc2-ans/mycourse/studentstudy*
@@ -920,16 +920,21 @@ SOFTWARE.
   }
   const host = document.createElement("div");
   host.id = "lessonflow-host";
+  host.style.cssText =
+    "position:fixed;right:16px;top:16px;z-index:2147483646;width:auto;max-width:none;min-width:0;margin:0;padding:0;border:0;display:block;box-sizing:border-box;";
   document.body.append(host);
   const root = host.attachShadow({ mode: "closed" });
   root.innerHTML = `<style>
 :host{
   all:initial;
+  display:block;
   position:fixed;
   right:16px;
   top:16px;
   z-index:2147483646;
-  font:13.5px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",system-ui,sans-serif;
+  font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",system-ui,sans-serif;
+  -webkit-text-size-adjust:100%;
+  text-size-adjust:100%;
   color-scheme:light dark;
   --bg:rgba(250,252,251,.94);
   --surface:#ffffff;
@@ -1004,15 +1009,21 @@ section{
   box-shadow:var(--shadow);
   backdrop-filter:blur(18px) saturate(140%);
   -webkit-backdrop-filter:blur(18px) saturate(140%);
-  width:min(306px,calc(100vw - 16px));
+  width:min(332px,calc(100vw - 16px));
   max-height:calc(100vh - 24px);
   overflow-y:auto;
   overflow-x:hidden;
+  font-size:13px;
+  line-height:1.45;
+  -webkit-text-size-adjust:100%;
 }
-header,nav{display:flex;align-items:center;gap:6px}
 header{
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:nowrap;
   cursor:move;
-  padding:10px 12px;
+  padding:9px 11px;
   touch-action:none;
   user-select:none;
   border-bottom:1px solid transparent;
@@ -1022,17 +1033,18 @@ header{
   z-index:2;
 }
 section[data-open="true"] header{border-bottom-color:var(--border-subtle)}
-.brand{display:flex;align-items:center;gap:6px;margin-right:auto;min-width:0}
-.brand b{font-size:15px;font-weight:700;letter-spacing:.01em}
-.ver{font-size:10.5px;color:var(--muted);background:var(--surface-2);padding:1px 5px;border-radius:999px;font-variant-numeric:tabular-nums}
+.brand{display:flex;align-items:center;gap:5px;margin-right:auto;flex-shrink:0;white-space:nowrap}
+.brand b{font-size:14.5px;font-weight:700;letter-spacing:.01em;white-space:nowrap;flex-shrink:0}
+.ver{font-size:10.5px;color:var(--muted);background:var(--surface-2);padding:1px 6px;border-radius:999px;font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0}
 #state{
-  font-size:11.5px;
+  font-size:11px;
   font-weight:600;
-  padding:2px 8px;
+  padding:2px 7px;
   border-radius:999px;
   background:var(--surface-2);
   color:var(--muted);
   white-space:nowrap;
+  flex-shrink:0;
 }
 #state[data-tone="running"]{background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent-border)}
 #state[data-tone="paused"]{background:var(--warn-bg);color:var(--warn-text);border:1px solid var(--warn-border)}
@@ -1086,7 +1098,21 @@ progress{width:100%;height:6px;accent-color:var(--accent);margin-bottom:4px;bord
   font-size:12px;
   overflow-wrap:anywhere;
 }
-nav{margin-bottom:6px}
+nav{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+  margin-bottom:8px;
+}
+nav button{
+  padding:6px 6px;
+  font-size:12px;
+  font-weight:500;
+  white-space:nowrap;
+  text-align:center;
+  line-height:1.3;
+  min-width:0;
+}
 button,select,input,textarea{
   font:inherit;
   color:var(--text);
@@ -1103,10 +1129,18 @@ button:disabled{opacity:.5;cursor:not-allowed}
   outline:2px solid var(--accent);
   outline-offset:1px;
 }
-#go{background:var(--accent);color:#fff;border-color:transparent;font-weight:600;flex:1;min-width:74px}
+#go{
+  grid-column:1 / -1;
+  background:var(--accent);
+  color:#fff;
+  border-color:transparent;
+  font-weight:600;
+  font-size:13px;
+  padding:7px 10px;
+}
 #go:hover:not(:disabled){background:var(--accent-hover)}
-#pause{background:var(--warn-bg);color:var(--warn-text);border-color:var(--warn-border);font-size:12px;padding:3px 8px}
-#fold{font-size:12px;padding:3px 8px}
+#pause{background:var(--warn-bg);color:var(--warn-text);border-color:var(--warn-border);font-size:12px;font-weight:500;padding:3px 9px;white-space:nowrap;flex-shrink:0;line-height:1.35}
+#fold{font-size:12px;font-weight:500;padding:3px 9px;white-space:nowrap;flex-shrink:0;line-height:1.35}
 #cancelled{width:100%;margin:4px 0;background:var(--warn-bg);color:var(--warn-text);border-color:var(--warn-border);font-size:12px}
 #diagMeta{font-size:11px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
 #diagMeta:empty{display:none}
@@ -1221,16 +1255,76 @@ pre{
   overflow-wrap:anywhere;
 }
 #summary{max-height:260px}
+.quick-bar{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:6px;
+  margin:0 0 6px;
+}
+.qpill{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  padding:6px 8px;
+  border-radius:9px;
+  border:1px solid var(--border);
+  background:var(--surface-2);
+  color:var(--muted);
+  font-size:12px;
+  font-weight:500;
+  line-height:1.25;
+  cursor:pointer;
+  transition:background .15s,border-color .15s,color .15s,box-shadow .15s;
+  min-width:0;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.qpill:hover{border-color:var(--accent);color:var(--text)}
+.qpill .qdot{
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  flex:none;
+  background:var(--muted);
+  opacity:.55;
+  transition:background .15s,box-shadow .15s,opacity .15s;
+}
+.qpill[data-on="true"]{
+  background:rgba(15,118,97,.14);
+  border-color:var(--accent);
+  color:var(--accent);
+  font-weight:600;
+  box-shadow:inset 0 0 0 1px rgba(15,118,97,.12);
+}
+.qpill[data-on="true"] .qdot{
+  background:var(--accent);
+  opacity:1;
+  box-shadow:0 0 6px var(--accent);
+}
+.qpill[data-on="partial"]{
+  background:var(--warn-bg);
+  border-color:var(--warn-border);
+  color:var(--warn-text);
+  font-weight:600;
+}
+.qpill[data-on="partial"] .qdot{
+  background:var(--warn-text);
+  opacity:1;
+}
+.qpill .qlabel{overflow:hidden;text-overflow:ellipsis}
 @media (max-width: 480px){
   section{width:calc(100vw - 16px);max-height:76vh;border-radius:14px}
-  header{padding:8px 10px}
+  header{padding:8px 10px;gap:4px}
   main{padding:8px 10px 10px}
-  button{padding:5px 8px;font-size:12.5px}
+  button{padding:5px 8px;font-size:12px}
+  .qpill{padding:6px 6px;font-size:11.5px}
 }
-</style><section role="region" aria-label="课序 LessonFlow 控制面板" data-open="false"><header title="按住标题栏可拖动面板"><div class="brand"><b>课序</b><span class="ver">1.0.8</span></div><small id="state" data-tone="idle">待机</small><button id="pause" hidden aria-label="暂停当前运行">暂停</button><button id="fold" aria-expanded="false">展开</button></header>
+</style><section role="region" aria-label="课序 LessonFlow 控制面板" data-open="false"><header title="按住标题栏可拖动面板"><div class="brand"><b>课序</b><span class="ver">1.0.9</span></div><small id="state" data-tone="idle">待机</small><button id="pause" hidden aria-label="暂停当前运行">暂停</button><button id="fold" aria-expanded="false">展开</button></header>
 <main hidden><b id="title">LessonFlow</b><div class="scopes"><span class="chip" id="pageScope">当前页：未扫描</span><span class="chip" id="chapterScope">整节：待检测</span></div><div id="currentTaskLine"></div><div id="notifyBanner" hidden role="status"></div><div class="media-card"><progress hidden></progress><div id="time"></div><small id="rateInfo"></small><small id="speedHint"></small><div class="btn-row"><button id="picture" hidden>画中画</button></div><small id="pictureHint"></small></div><div id="note" aria-live="polite" data-tone="info">点击开始，按顺序处理当前课程</div>
-<nav><button id="go">开始</button><button id="stop">停止</button><button id="diag">页面诊断</button></nav><button id="cancelled" hidden>已取消弹窗，解除本卷提交锁</button><div id="diagMeta"></div><pre id="info"></pre><div class="diag-actions"><button id="repeatFill" hidden>用原文测试简答题回填，不提交</button><button id="export" hidden>导出诊断</button></div>
-<details><summary>设置</summary>
+<nav><button id="go">开始</button><button id="retryPage" title="清空本页运行记录与提交锁，保留密钥与设置，重新识别并覆盖重做本页任务">重试本页</button><button id="stop">停止</button><button id="diag">页面诊断</button></nav><div class="quick-bar" role="group" aria-label="快捷功能开关"><button type="button" class="qpill" id="quickAi" data-on="false" aria-pressed="false" title="一键开启/关闭 AI 自动答题并提交（全部课程默认，详细配置见「设置」）"><span class="qdot"></span><span class="qlabel">AI 答题</span></button><button type="button" class="qpill" id="quickVision" data-on="false" aria-pressed="false" title="一键开启/关闭图片题识别（全部课程默认，详细配置见「设置」）"><span class="qdot"></span><span class="qlabel">图片识图</span></button><button type="button" class="qpill" id="quickSpeed" data-on="false" aria-pressed="false" title="一键开启/关闭自动倍速（全部课程默认，倍速档位见「设置」）"><span class="qdot"></span><span class="qlabel">倍速 2×</span></button><button type="button" class="qpill" id="quickAdvance" data-on="true" aria-pressed="true" title="一键开启/关闭自动切换章节"><span class="qdot"></span><span class="qlabel">自动切节</span></button></div><button id="cancelled" hidden>已取消弹窗，解除本卷提交锁</button><div id="diagMeta"></div><pre id="info"></pre><div class="diag-actions"><button id="repeatFill" hidden>用原文测试简答题回填，不提交</button><button id="export" hidden>导出诊断</button></div>
+<details id="settingsPanel"><summary>设置</summary>
 <div class="group-title">播放与后台</div>
 <label><input type=checkbox id="play" checked> 自动播放</label><label><input type=checkbox id="advance" checked> 自动切换章节</label>
 <label><input type=checkbox id="recover" checked> 意外暂停后尝试恢复</label>
@@ -1238,6 +1332,7 @@ pre{
 <small>切换窗口或标签页导致中断时尝试续播一次。需开启自动播放和意外暂停恢复。若受限，请尝试画中画。</small>
 <div class="group-title">倍速控制</div>
 <label><input type=checkbox id="autoSpeed"> 自动倍速 · 仅此课程</label>
+<label><input type=checkbox id="speedGlobal"> 全部课程默认保持此倍速设置</label>
 <label>目标倍速<select id="targetRate"><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2" selected>2×</option><optgroup label="高倍速 · 实验"><option value="3">3×</option><option value="4">4×</option><option value="5">5×</option></optgroup></select></label>
 <label><input type=checkbox id="audioFollow">音频跟随视频倍速</label>
 <label><input type=checkbox id="audioSpeed">音频独立倍速</label>
@@ -1251,7 +1346,7 @@ pre{
 <label>阅读速度<select id="readSpeed"><option value="bottom" selected>直接滑到底</option><option value="20">慢速</option><option value="40">标准</option><option value="80">快速</option></select></label>
 <small>只处理有任务点的阅读器。手动操作会暂停，等待平台确认后继续。</small>
 <div class="group-title">章节测验 · DeepSeek</div>
-<label>章节测验<select id="mode"><option value="manual">手动作答</option><option value="fill">AI 回填，手动提交</option><option value="auto">AI 回填并自动提交 · 仅本次</option><option value="course">AI 回填并自动提交 · 记住本课程</option></select></label>
+<label>章节测验<select id="mode"><option value="manual">手动作答</option><option value="fill">AI 回填，手动提交</option><option value="auto">AI 回填并自动提交 · 仅本次</option><option value="course">AI 回填并自动提交 · 记住本课程</option><option value="all">AI 回填并自动提交 · 全部课程默认</option></select></label>
 <small>默认按页签顺序，同页先学习再答题。自动提交前逐题读回核对。仅用于允许 AI 的章节练习。题目会发送至下方服务，调用与重试可能计费。答案可能错误，提交会消耗次数。</small>
 <small>DeepSeek 官方 API · api.deepseek.com（个人密钥自费使用，不内置密钥；未配置密钥时视频、音频、文档与诊断功能照常使用）</small>
 <label>模型<input id="model" value="deepseek-flash"></label>
@@ -1272,6 +1367,7 @@ pre{
 <div class="km-row"><span class="km-label">图片题状态</span><span class="km-val" id="visionStatus">已关闭（遇图片题暂停手动作答）</span></div>
 </div>
 <label><input type=checkbox id="visionEnabled"> 图片题识别（DeepSeek 多模态 · 默认关闭 · 按用户与课程记住）</label>
+<label><input type=checkbox id="visionGlobal"> 全部课程默认开启图片题识别（当前账号换新课一直保持）</label>
 <small id="visionHint">开启后仅在需要 AI 作答时把当前题目的图片发给你的 DeepSeek 个人账户，可能增加费用；不自动开启 AI 或自动提交。</small>
 <div id="kmCandidateWarn" class="km-warn" hidden></div>
 <div id="kmMismatchBox" class="km-warn" hidden><span>本地核对不一致：当前持有密钥与刚才提供的密钥不同（不会自动覆盖）。</span><div class="btn-row"><button id="replaceFromMismatch">进入更换流程</button></div></div>
@@ -1300,14 +1396,14 @@ pre{
 <small id="keyState">未保存密钥</small>
 <small id="keyStorageHint">AI 请求费用归当前密钥对应的 DeepSeek 账户承担。选择手动作答可取消本课自动提交。</small>
 </details>
-<label>本页请求上限<input type="number" id="limit" min="1" max="500" value="30"></label>
+<label>本页请求上限（修改后一直保持）<input type="number" id="limit" min="1" max="500" value="30"></label>
 <details><summary>恢复本页简答草稿</summary><div class="btn-row"><button id="template">读取本页题干模板</button></div><label>题干与答案 JSON<textarea id="draft" autocomplete="off" spellcheck="false"></textarea></label><div class="btn-row"><button id="resumeDraft">先学习，再核对并提交这份草稿</button></div></details>
 <div class="btn-row"><button id="preview">仅预览本页测验答案</button><button id="test">用自编题测试连接</button></div>
-<div class="group-title">外观与提醒</div>
+<div class="group-title">外观、提醒与默认设置</div>
 <label>面板主题<select id="theme"><option value="auto" selected>跟随系统</option><option value="light">浅色模式</option><option value="dark">深色模式</option></select></label>
 <label><input type=checkbox id="notify"> 完成或异常时通知提醒</label>
-<div class="btn-row"><button id="requestNotify" hidden>请求系统通知权限</button></div>
-<small id="notifyHint">默认关闭，不会自动请求系统权限；权限被拒绝时保留面板提醒。</small>
+<div class="btn-row"><button id="requestNotify" hidden>请求系统通知权限</button><button type="button" id="resetDefaults">恢复默认设置</button></div>
+<small id="notifyHint">默认关闭，不会自动请求系统权限；权限被拒绝时保留面板提醒。恢复默认设置不会删除已保存的 DeepSeek 密钥。</small>
 </details>
 <details><summary>当前页任务（仅可见页签）</summary><pre id="queue"></pre></details><details id="review" hidden><summary>本次答题解析</summary><pre id="answers"></pre><div class="btn-row"><button id="applyReview" hidden>按已核对的预览回填，不提交</button></div></details><details><summary><span>运行日志 · 请求 <span id="count">0</span> 次</span></summary><div id="apiStats"></div><pre id="log"></pre></details><details id="summaryBox" hidden><summary>本次运行摘要</summary><pre id="summary"></pre></details></main></section>`;
   const $ = (id) => root.getElementById(id);
@@ -1624,7 +1720,7 @@ pre{
   }
   function detectQuizSkipReason(
     paper,
-    { afterSubmit = false, autoMode = false } = {},
+    { afterSubmit = false, autoMode = false, allowRetryFailed = false } = {},
   ) {
     if (!paper) return "";
     const roots = [];
@@ -1644,7 +1740,8 @@ pre{
         if (!visible(el)) continue;
         const txt = (el.textContent || "").trim();
         if (!txt || txt.length > 120) continue;
-        if (FAILED_QUIZ_RE.test(txt)) return "测验未达到及格线，已跳过";
+        if (!allowRetryFailed && FAILED_QUIZ_RE.test(txt))
+          return "测验未达到及格线，已跳过";
         if (UNSUBMITTABLE_QUIZ_RE.test(txt)) return "测验无法提交，已跳过";
       }
     }
@@ -2012,7 +2109,26 @@ pre{
     controller = null,
     owned = null,
     requests = 0,
-    quizCache = null;
+    quizCache = null,
+    retryOverwrite = null;
+  function isRetryOverwriteActive(s) {
+    if (!retryOverwrite || !s) return false;
+    if (s.course && retryOverwrite.course && s.course !== retryOverwrite.course)
+      return false;
+    if (
+      s.chapter &&
+      retryOverwrite.chapter &&
+      s.chapter !== retryOverwrite.chapter
+    )
+      return false;
+    if (
+      retryOverwrite.tab >= 0 &&
+      s.tabs &&
+      s.tabs.index !== retryOverwrite.tab
+    )
+      return false;
+    return true;
+  }
   const deferredDocs = new Map();
   const skippedQuizzes = new Map();
   const docTrackers = new Map();
@@ -2505,6 +2621,7 @@ pre{
     }
   }
   function pause(msg, manual = false) {
+    retryOverwrite = null;
     cancel();
     // A frame can disappear between the scheduler and this final snapshot.
     // Save the pause independently, even when the page cannot be scanned.
@@ -2584,6 +2701,7 @@ pre{
     }
     draft = null;
     quizCache = null;
+    retryOverwrite = null;
     clearDocState();
     $("draft").value = "";
     ++importVersion;
@@ -2694,10 +2812,69 @@ pre{
       return false;
     if (isIdentityValid()) {
       if (approvedVisionOwner !== owner) return false;
-      if (visionPersistent && !visionScopes.includes(curScope)) return false;
+      if (
+        visionPersistent &&
+        !visionScopes.includes(curScope) &&
+        !visionScopes.includes("*")
+      )
+        return false;
     }
     return true;
   };
+  function syncQuickToggles() {
+    const qAi = $("quickAi");
+    if (qAi) {
+      const m = $("mode")?.value || "manual";
+      const on = m === "all" || m === "course" || m === "auto";
+      const partial = m === "fill";
+      qAi.dataset.on = on ? "true" : partial ? "partial" : "false";
+      qAi.setAttribute("aria-pressed", String(on || partial));
+      const lbl = qAi.querySelector(".qlabel");
+      if (lbl) lbl.textContent = partial ? "AI 仅填" : "AI 答题";
+      qAi.title =
+        m === "all"
+          ? "AI 自动答题已点亮（全部课程默认），点击关闭"
+          : m === "course"
+            ? "AI 自动答题已点亮（记住本课程），点击关闭"
+            : m === "auto"
+              ? "AI 自动答题已点亮（仅本次），点击关闭"
+              : m === "fill"
+                ? "当前为 AI 仅回填，点击升级为全部课程自动提交"
+                : "点击开启 AI 自动答题并提交（全部课程默认）";
+    }
+    const qVis = $("quickVision");
+    if (qVis) {
+      const on = Boolean($("visionEnabled")?.checked);
+      qVis.dataset.on = on ? "true" : "false";
+      qVis.setAttribute("aria-pressed", String(on));
+      qVis.title = on
+        ? $("visionGlobal")?.checked
+          ? "识图已点亮（全部课程默认），点击关闭"
+          : "识图已点亮（本课程），点击关闭"
+        : "点击开启 DeepSeek 图片题识别（全部课程默认）";
+    }
+    const qSpd = $("quickSpeed");
+    if (qSpd) {
+      const on = Boolean($("autoSpeed")?.checked);
+      const rate = $("targetRate")?.value || "2";
+      qSpd.dataset.on = on ? "true" : "false";
+      qSpd.setAttribute("aria-pressed", String(on));
+      const lbl = qSpd.querySelector(".qlabel");
+      if (lbl) lbl.textContent = "倍速 " + rate + "×";
+      qSpd.title = on
+        ? "自动倍速已点亮（目标 " + rate + "×），点击关闭"
+        : "点击开启自动倍速（目标 " + rate + "×，全部课程默认）";
+    }
+    const qAdv = $("quickAdvance");
+    if (qAdv) {
+      const on = Boolean($("advance")?.checked);
+      qAdv.dataset.on = on ? "true" : "false";
+      qAdv.setAttribute("aria-pressed", String(on));
+      qAdv.title = on
+        ? "自动切换章节已点亮，点击关闭"
+        : "点击开启自动切换章节";
+    }
+  }
   function revokeVisionState(
     reason = "图片题识别授权已撤销或范围变化",
     { uncheck = true, clearScopes = false } = {},
@@ -2710,6 +2887,7 @@ pre{
     quizCache = null;
     clearAnswers();
     if (uncheck && $("visionEnabled")) $("visionEnabled").checked = false;
+    if (uncheck && $("visionGlobal")) $("visionGlobal").checked = false;
     updateVisionUI(reason);
   }
   async function verifyVisionAuth(expectedScope = "", expectedEpoch = null) {
@@ -2787,7 +2965,8 @@ pre{
         approvedVisionScope !== opScope ||
         (expectedScope && opScope !== expectedScope) ||
         (expectedEpoch !== null && visionEpoch !== expectedEpoch) ||
-        !savedList.includes(opScope)
+        !savedList.includes(opScope) &&
+        !savedList.includes("*")
       ) {
         visionScopes = savedList;
         revokeVisionState(
@@ -2836,11 +3015,18 @@ pre{
           const prevList = Array.isArray(prev?.scopes)
             ? prev.scopes.filter((x) => typeof x === "string" && x)
             : [];
+          const removeSet = new Set(
+            Array.isArray(target.removeScopes)
+              ? target.removeScopes
+              : target.scope
+                ? [target.scope]
+                : [],
+          );
           const nextList = target.enabled
             ? prevList.includes(target.scope)
               ? prevList
               : [...prevList, target.scope]
-            : prevList.filter((x) => x !== target.scope);
+            : prevList.filter((x) => !removeSet.has(x));
           if (
             target.opSeq !== visionOpSeq ||
             !isIdentityValid() ||
@@ -2878,17 +3064,22 @@ pre{
     if (!el) return;
     if (!hasNoIdentityConflict()) {
       el.textContent = "身份冲突或已变化 · 已停用图片题识别";
+      syncQuickToggles();
       return;
     }
     if (!isVisionEnabled()) {
       el.textContent = visionStatusNote || "已关闭（遇图片题暂停手动作答）";
+      syncQuickToggles();
       return;
     }
     el.textContent =
       visionStatusNote ||
       (visionPersistent && isIdentityValid()
-        ? "已开启 · 仅当前用户与课程/班级生效（不自动开启 AI 或提交）"
+        ? visionScopes.includes("*")
+          ? "已开启 · 当前用户全部课程默认生效（不自动开启 AI 或提交）"
+          : "已开启 · 仅当前用户与课程/班级生效（不自动开启 AI 或提交）"
         : "已开启（仅本页当前课程与班级内存生效，不持久保存）");
+    syncQuickToggles();
   }
   function cancelActiveVision(reason = "图片题识别已关闭") {
     visionEpoch++;
@@ -3337,8 +3528,12 @@ pre{
       storedVersion = authVersionOf(latestKey, nextCourses);
       const keyChanged = prevKey !== latestKey;
       const scope = persistentPermissionScope();
+      const modeCur = $("mode").value;
       const courseRevoked =
-        !!approvedScope && (!scope || !nextCourses.includes(scope));
+        !!approvedScope &&
+        (modeCur === "all"
+          ? !nextCourses.includes("*")
+          : !scope || (!nextCourses.includes(scope) && !nextCourses.includes("*")));
       if (keyChanged || courseRevoked || JSON.stringify(prevCourses) !== JSON.stringify(nextCourses)) {
         if (keyChanged) {
           keyEpoch++;
@@ -3349,7 +3544,7 @@ pre{
         }
         if (revokeMode && (keyChanged || courseRevoked)) {
           approvedScope = "";
-          if (["course", "auto"].includes($("mode").value)) {
+          if (["all", "course", "auto"].includes($("mode").value)) {
             $("mode").value = "manual";
           }
         }
@@ -3369,7 +3564,7 @@ pre{
       resetBalanceState();
       if (revokeMode) {
         approvedScope = "";
-        if (["course", "auto"].includes($("mode").value)) {
+        if (["all", "course", "auto"].includes($("mode").value)) {
           $("mode").value = "manual";
         }
       }
@@ -3378,6 +3573,7 @@ pre{
     }
     lastEffectiveKey = effectiveKey();
     updateKeyState();
+    syncQuickToggles();
   }
   function syncEffectiveKeyTransition({
     silent = false,
@@ -3397,7 +3593,7 @@ pre{
         clearAnswers();
         if (revokeCourses || (hadKey && nextKey && nextKey !== storedKey)) {
           approvedScope = "";
-          if (["course", "auto"].includes($("mode").value)) {
+          if (["all", "course", "auto"].includes($("mode").value)) {
             $("mode").value = "manual";
           }
         }
@@ -3410,14 +3606,17 @@ pre{
       }
     }
     updateKeyState();
+    syncQuickToggles();
     return changed;
   }
   const autoAllowed = () => {
     const mode = $("mode").value;
-    if (!["auto", "course"].includes(mode)) return false;
+    if (!["auto", "course", "all"].includes(mode)) return false;
     if (effectiveKeyInfo().invalidInput || !hasNoIdentityConflict()) return false;
     const scope =
-      mode === "course" ? persistentPermissionScope() : permissionScope();
+      mode === "course" || mode === "all"
+        ? persistentPermissionScope()
+        : permissionScope();
     return !!approvedScope && approvedScope === scope;
   };
   function revokeMemoryAuth(reason, clearKey = true) {
@@ -3439,6 +3638,7 @@ pre{
     if (clearKey) {
       visionScopes = [];
       if ($("visionEnabled")) $("visionEnabled").checked = false;
+      if ($("visionGlobal")) $("visionGlobal").checked = false;
       updateVisionUI("已关闭（身份或密钥已重置）");
     }
     lastEffectiveKey = effectiveKey();
@@ -3448,8 +3648,10 @@ pre{
     approvedScope = "";
     quizCache = null;
     clearAnswers();
-    if (["course", "auto"].includes($("mode").value)) $("mode").value = "manual";
+    if (["all", "course", "auto"].includes($("mode").value))
+      $("mode").value = "manual";
     updateKeyState();
+    syncQuickToggles();
     if (reason) fail(reason);
   }
   async function verifyStoredAuth({
@@ -3464,7 +3666,8 @@ pre{
       fail("当前输入的密钥格式无效，请修正或清空输入框");
     }
     const modeVal = $("mode").value;
-    const needCourse = requireCourse || modeVal === "course";
+    const needCourse =
+      requireCourse || modeVal === "course" || modeVal === "all";
     const needKey =
       requireStoredKey ||
       needCourse ||
@@ -3505,11 +3708,17 @@ pre{
       approvedScope = "";
       quizCache = null;
       clearAnswers();
-      if (["course", "auto"].includes($("mode").value)) $("mode").value = "manual";
+      if (["all", "course", "auto"].includes($("mode").value))
+        $("mode").value = "manual";
       updateKeyState();
+      syncQuickToggles();
       fail("已保存密钥已在其他位置更换，已撤销旧授权并清除缓存，请重新确认后继续");
     }
-    if (needCourse && (!scope || !nextCourses.includes(scope))) {
+    const hasGrant =
+      modeVal === "all"
+        ? nextCourses.includes("*")
+        : !!scope && (nextCourses.includes(scope) || nextCourses.includes("*"));
+    if (needCourse && (!scope || !hasGrant)) {
       storedKey = savedKey;
       storedMeta = nextMeta;
       storedNativeKeyVer = nextNativeVer;
@@ -3675,7 +3884,14 @@ pre{
         }
       } else if (mode === "grant_remove") {
         finalKey = latestKey;
-        finalGrants = latestCourses.filter((c) => c !== opts.grantScope);
+        const removeSet = new Set(
+          Array.isArray(opts.grantScopes)
+            ? opts.grantScopes
+            : opts.grantScope
+              ? [opts.grantScope]
+              : [],
+        );
+        finalGrants = latestCourses.filter((c) => !removeSet.has(c));
         baseMeta = latestMeta;
       } else if (mode === "save" || mode === "replace") {
         // Same-key save/replace MUST inherit latest persisted grants (preserving external revocations and additions).
@@ -3772,10 +3988,15 @@ pre{
         resetBalanceState();
       }
       const curScope = persistentPermissionScope();
+      const modeNow = $("mode").value;
+      const stillGranted =
+        modeNow === "all"
+          ? courses.includes("*")
+          : !!curScope && (courses.includes(curScope) || courses.includes("*"));
       if (
         approvedScope &&
-        (!curScope || !courses.includes(curScope)) &&
-        $("mode").value === "course"
+        !stillGranted &&
+        (modeNow === "course" || modeNow === "all")
       ) {
         approvedScope = "";
         $("mode").value = "manual";
@@ -3784,6 +4005,7 @@ pre{
       }
       lastEffectiveKey = effectiveKey();
       updateKeyState();
+      syncQuickToggles();
       return { ok: true, conflict: false, reason: "" };
     } catch {
       return { ok: false, conflict: false, reason: "" };
@@ -3852,12 +4074,13 @@ pre{
       approvedScope = "";
       quizCache = null;
       clearAnswers();
-      if (["course", "auto"].includes($("mode").value)) {
+      if (["all", "course", "auto"].includes($("mode").value)) {
         $("mode").value = "manual";
         save();
       }
       lastEffectiveKey = effectiveKey();
       updateKeyState();
+      syncQuickToggles();
       return status("密钥已保存并替换旧密钥，旧课程自动提交授权已撤销");
     }
     lastEffectiveKey = effectiveKey();
@@ -4073,13 +4296,14 @@ pre{
       approvedScope = "";
       quizCache = null;
       clearAnswers();
-      if (["course", "auto"].includes($("mode").value)) {
+      if (["all", "course", "auto"].includes($("mode").value)) {
         $("mode").value = "manual";
         save();
       }
     }
     lastEffectiveKey = effectiveKey();
     updateKeyState();
+    syncQuickToggles();
     status(
       isSame
         ? "已更新密钥元信息"
@@ -4511,7 +4735,10 @@ pre{
     "advance",
     "mode",
     "model",
+    "limit",
+    "speedGlobal",
   ];
+  let globalSpeedDefault = { enabled: false, autoSpeed: false, targetRate: "2" };
   try {
     const prefs = await gm.getValue?.("preferences", {});
     // Older versions saved both document defaults even when only unrelated settings changed.
@@ -4520,11 +4747,27 @@ pre{
     for (const name of options) {
       if (oldDefaults && (name === "readDocs" || name === "readSpeed")) continue;
       const el = $(name);
-      if (
-        prefs?.[name] !== undefined &&
-        !(name === "mode" && ["auto", "course"].includes(prefs[name]))
-      )
-        el[el.type === "checkbox" ? "checked" : "value"] = prefs[name];
+      if (!el || prefs?.[name] === undefined) continue;
+      if (name === "mode" && ["auto", "course", "all"].includes(prefs[name]))
+        continue;
+      if (name === "limit") {
+        const n = Number(prefs.limit);
+        if (Number.isFinite(n) && n >= 1 && n <= 500)
+          el.value = String(Math.round(n));
+        continue;
+      }
+      el[el.type === "checkbox" ? "checked" : "value"] = prefs[name];
+    }
+    if (prefs?.speedGlobal === true) {
+      globalSpeedDefault = {
+        enabled: true,
+        autoSpeed: prefs.defaultAutoSpeed === true,
+        targetRate: [1, 1.25, 1.5, 1.75, 2, 3, 4, 5].includes(
+          Number(prefs.defaultTargetRate),
+        )
+          ? String(Number(prefs.defaultTargetRate))
+          : "2",
+      };
     }
   } catch {
     status("无法读取偏好，使用默认设置");
@@ -4544,7 +4787,10 @@ pre{
           courses = saved.courses.filter((x) => typeof x === "string" && x);
           storedVersion = authVersionOf(storedKey, courses);
           const scope = persistentPermissionScope();
-          if (scope && courses.includes(scope)) {
+          if (scope && courses.includes("*")) {
+            approvedScope = scope;
+            $("mode").value = "all";
+          } else if (scope && courses.includes(scope)) {
             approvedScope = scope;
             $("mode").value = "course";
           }
@@ -4571,11 +4817,18 @@ pre{
           (x) => typeof x === "string" && x,
         );
         const curScope = persistentPermissionScope();
-        if (curScope && visionScopes.includes(curScope)) {
+        if (curScope && visionScopes.includes("*")) {
           approvedVisionScope = curScope;
           approvedVisionOwner = bootVisionOwner;
           visionPersistent = true;
           $("visionEnabled").checked = true;
+          $("visionGlobal").checked = true;
+        } else if (curScope && visionScopes.includes(curScope)) {
+          approvedVisionScope = curScope;
+          approvedVisionOwner = bootVisionOwner;
+          visionPersistent = true;
+          $("visionEnabled").checked = true;
+          $("visionGlobal").checked = false;
         }
       }
     }
@@ -4583,78 +4836,125 @@ pre{
   } catch {
     updateVisionUI("无法读取图片题设置，默认关闭");
   }
-  $("visionEnabled").onchange = async () => {
-    const wantOn = $("visionEnabled").checked;
+  async function setVisionState(wantOn, { global = false } = {}) {
     if (!hasNoIdentityConflict()) {
       $("visionEnabled").checked = false;
+      $("visionGlobal").checked = false;
       revokeVisionState("身份冲突或已变化 · 已禁止开启图片题识别", {
         uncheck: true,
         clearScopes: true,
       });
-      return status("当前学习通用户身份冲突或已变化，禁止修改图片题设置");
+      status("当前学习通用户身份冲突或已变化，禁止修改图片题设置");
+      return false;
     }
     if (wantOn) {
       const curScope = permissionScope();
       if (!curScope) {
         $("visionEnabled").checked = false;
+        $("visionGlobal").checked = false;
         updateVisionUI("未识别到当前课程范围，无法开启图片题识别");
-        return status("当前页面无法可靠识别课程范围，禁止开启图片题识别");
+        status("当前页面无法可靠识别课程范围，禁止开启图片题识别");
+        return false;
+      }
+      if (global && !isIdentityValid()) {
+        $("visionGlobal").checked = false;
+        status("缺少唯一学习通用户标识（cpi），无法保存全部课程默认识图，请先仅开启本课程");
+        return false;
       }
       const ok = confirm(
-        "开启「图片题识别」后，AI 作答时会将当前题目的图片编码后发送至你的 DeepSeek 个人账户（仅限支持视觉的 deepseek-flash），可能增加 Token 与费用。\n开启不会自动启用 AI 作答或自动提交，并仅对当前用户、课程与班级生效。\n确认开启？",
+        "开启「图片题识别」后，AI 作答时会将当前题目的图片编码后发送至你的 DeepSeek 个人账户（仅限支持视觉的 deepseek-flash），可能增加 Token 与费用。\n" +
+          (global
+            ? "开启不会自动启用 AI 作答或自动提交，并将对当前学习通账号的全部课程默认保持开启，直至手动关闭。\n确认开启？"
+            : "开启不会自动启用 AI 作答或自动提交，并仅对当前用户、课程与班级生效。\n确认开启？"),
       );
       if (!ok) {
-        $("visionEnabled").checked = false;
-        updateVisionUI("已关闭（遇图片题暂停手动作答）");
-        return;
+        const keepOn = isVisionEnabled();
+        $("visionEnabled").checked = keepOn;
+        $("visionGlobal").checked = keepOn && visionScopes.includes("*");
+        updateVisionUI(keepOn ? "" : "已关闭（遇图片题暂停手动作答）");
+        return false;
       }
       if (!hasNoIdentityConflict() || permissionScope() !== curScope) {
         $("visionEnabled").checked = false;
+        $("visionGlobal").checked = false;
         revokeVisionState("开启期间身份或课程范围变化，已取消", { uncheck: true });
-        return status("开启期间用户身份或课程范围已变化，已取消");
+        status("开启期间用户身份或课程范围已变化，已取消");
+        return false;
       }
       const opSeq = ++visionOpSeq;
       visionEpoch++;
       quizCache = null;
       const persistScope = persistentPermissionScope();
+      const scopeToPersist = global ? "*" : persistScope;
       const canPersist = !!(
         isIdentityValid() &&
         visionSlot &&
-        persistScope &&
+        scopeToPersist &&
         persistScope === curScope &&
         gm.setValue
       );
       approvedVisionScope = curScope;
       approvedVisionOwner = isIdentityValid() ? owner : "";
       visionPersistent = canPersist;
-      if (canPersist && !visionScopes.includes(persistScope)) {
-        visionScopes = [...visionScopes, persistScope];
+      $("visionEnabled").checked = true;
+      $("visionGlobal").checked = Boolean(global && canPersist);
+      if (canPersist && !visionScopes.includes(scopeToPersist)) {
+        visionScopes = [...visionScopes, scopeToPersist];
       }
       updateVisionUI(
         canPersist
-          ? "已开启 · 仅当前用户与课程/班级生效（不自动开启 AI 或提交）"
+          ? global
+            ? "已开启 · 当前用户全部课程默认生效（不自动开启 AI 或提交）"
+            : "已开启 · 仅当前用户与课程/班级生效（不自动开启 AI 或提交）"
           : "已开启（仅本页当前课程与班级内存生效，不持久保存）",
       );
-      status("已开启本课程图片题识别（未自动开启 AI 作答或自动提交）");
+      status(
+        global
+          ? "已开启全部课程默认图片题识别（刷新与新课一直保持）"
+          : "已开启本课程图片题识别（未自动开启 AI 作答或自动提交）",
+      );
       if (canPersist) {
         await enqueueVisionPersist(visionSlot, {
           opSeq,
           owner,
-          scope: persistScope,
+          scope: scopeToPersist,
           enabled: true,
         });
       }
+      return true;
     } else {
       const opSeq = ++visionOpSeq;
       const prevApprovedScope = approvedVisionScope;
       const curPersistScope = persistentPermissionScope();
       const targetScope = curPersistScope || prevApprovedScope;
+      const removeScopes = global
+        ? ["*"]
+        : [...new Set([targetScope, "*"].filter(Boolean))];
+      if (global && targetScope && visionScopes.includes(targetScope)) {
+        // User unchecked only "global default", keep current course active if it was explicitly granted
+        visionScopes = visionScopes.filter((x) => x !== "*");
+        $("visionGlobal").checked = false;
+        updateVisionUI("已开启 · 仅当前用户与课程/班级生效（已关闭全部课程默认）");
+        status("已关闭全部课程默认识图，本课程仍保持开启");
+        if (isIdentityValid() && visionSlot && gm.setValue) {
+          await enqueueVisionPersist(visionSlot, {
+            opSeq,
+            owner,
+            removeScopes: ["*"],
+            enabled: false,
+          });
+        }
+        return true;
+      }
       cancelActiveVision("图片题识别已关闭");
       approvedVisionScope = "";
       approvedVisionOwner = "";
       visionPersistent = false;
-      if (targetScope) {
-        visionScopes = visionScopes.filter((x) => x !== targetScope);
+      $("visionEnabled").checked = false;
+      $("visionGlobal").checked = false;
+      if (removeScopes.length) {
+        const rmSet = new Set(removeScopes);
+        visionScopes = visionScopes.filter((x) => !rmSet.has(x));
       }
       quizCache = null;
       clearAnswers();
@@ -4664,65 +4964,90 @@ pre{
       } else {
         status("已关闭图片题识别，遇图片题将暂停手动作答");
       }
-      if (isIdentityValid() && visionSlot && targetScope && gm.setValue) {
+      if (isIdentityValid() && visionSlot && removeScopes.length && gm.setValue) {
         await enqueueVisionPersist(visionSlot, {
           opSeq,
           owner,
-          scope: targetScope,
+          removeScopes,
           enabled: false,
         });
       }
+      return true;
     }
+  }
+  $("visionEnabled").onchange = async () => {
+    await setVisionState($("visionEnabled").checked, { global: false });
+  };
+  $("visionGlobal").onchange = async () => {
+    await setVisionState($("visionGlobal").checked, { global: true });
   };
   async function changeMode() {
     const mode = $("mode").value,
       info = effectiveKeyInfo(),
-      remember = mode === "course",
-      scope = remember ? persistentPermissionScope() : permissionScope();
+      rememberCourse = mode === "course",
+      rememberAll = mode === "all",
+      remember = rememberCourse || rememberAll,
+      scope = remember ? persistentPermissionScope() : permissionScope(),
+      grantTarget = rememberAll ? "*" : scope;
     approvedScope = "";
-    if (mode === "course" || mode === "auto") {
+    if (mode === "all" || mode === "course" || mode === "auto") {
       if (info.identityError || (remember && !isIdentityValid())) {
         $("mode").value = "manual";
+        syncQuickToggles();
         status(
           info.identityError
             ? "无法可靠识别当前用户身份，禁止开启自动提交"
-            : "缺少唯一学习通用户标识（cpi），禁止开启记住本课程持久化授权，可改选仅本次",
+            : "缺少唯一学习通用户标识（cpi），禁止开启持久化自动提交授权，可改选仅本次",
         );
-        return;
+        return false;
       }
       if (info.invalidInput) {
         $("mode").value = "manual";
+        syncQuickToggles();
         status("当前输入的密钥格式无效，请修正或清空输入框");
-        return;
+        return false;
       }
       if (!scope || (remember && !validKey(info.key))) {
         $("mode").value = "manual";
-        status(!scope ? "无法确认当前课程" : "请先导入密钥，再选择记住本课程");
-        return;
+        syncQuickToggles();
+        status(!scope ? "无法确认当前课程" : "请先导入并保存密钥，再开启自动提交");
+        return false;
       }
       if (
         !confirm(
-          "确认本课程允许 AI？题目发往 " +
+          "确认" +
+            (rememberAll ? "全部课程默认" : "本课程") +
+            "允许 AI？题目发往 " +
             endpoint +
             "，费用由当前密钥对应的 DeepSeek 账户承担，可能答错并消耗提交次数。" +
-            (remember
+            (rememberAll
               ? "将密钥保存在" +
                 shortStorageName() +
-                "中，并在今后运行本课程时自动回填和提交，直至关闭。"
-              : "仅本轮自动提交。"),
+                "中，并在今后运行任意课程时默认自动回填和提交，直至手动关闭。"
+              : rememberCourse
+                ? "将密钥保存在" +
+                  shortStorageName() +
+                  "中，并在今后运行本课程时自动回填和提交，直至关闭。"
+                : "仅本轮自动提交。"),
         )
       ) {
-        $("mode").value = courses.includes(scope) ? "course" : "manual";
-        if ($("mode").value === "course") approvedScope = scope;
-        return;
+        $("mode").value = courses.includes("*")
+          ? "all"
+          : courses.includes(scope)
+            ? "course"
+            : "manual";
+        if ($("mode").value === "all" || $("mode").value === "course")
+          approvedScope = scope;
+        syncQuickToggles();
+        return false;
       }
       if (remember) {
         const expectedKey = storedKey;
         const keyToSave = info.key;
         const isReplacing = !!expectedKey && keyToSave !== expectedKey;
         const nextGrants = isReplacing
-          ? [scope]
-          : [...new Set([...courses, scope])];
+          ? [grantTarget]
+          : [...new Set([...courses, grantTarget])];
         const nextMeta = isReplacing
           ? {
               version: 1,
@@ -4757,13 +5082,15 @@ pre{
         const res = await persist(keyToSave, nextGrants, nextMeta, {
           mode: isReplacing ? "replace" : "grant_add",
           expectedKey,
-          grantScope: scope,
+          grantScope: grantTarget,
         });
         if (!res.ok) {
           $("mode").value = "manual";
-          return status(
-            res.conflict ? res.reason : "无法保存本课授权，请改选仅本次",
+          syncQuickToggles();
+          status(
+            res.conflict ? res.reason : "无法保存自动提交授权，请改选仅本次",
           );
+          return false;
         }
         $("key").value = "";
         tempSource = "manual";
@@ -4771,18 +5098,28 @@ pre{
         tempCompare = { keyVer: "", status: "unverified", at: 0 };
         lastEffectiveKey = effectiveKey();
         updateKeyState();
-        status("已保存密钥和本课自动提交设置");
+        status(
+          rememberAll
+            ? "已开启全部课程默认 AI 自动答题并提交（换新课一直保持）"
+            : "已保存密钥和本课自动提交设置",
+        );
       }
       approvedScope = scope;
+      syncQuickToggles();
+      return true;
     }
     if (mode === "manual") quizCache = null;
     const pScope = persistentPermissionScope();
-    if (mode !== "course" && pScope && courses.includes(pScope)) {
+    const toRemove = [];
+    if (mode !== "all" && courses.includes("*")) toRemove.push("*");
+    if (mode !== "course" && pScope && courses.includes(pScope))
+      toRemove.push(pScope);
+    if (toRemove.length) {
       const res = await persist(
         storedKey,
-        courses.filter((c) => c !== pScope),
+        courses.filter((c) => !toRemove.includes(c)),
         storedMeta,
-        { mode: "grant_remove", expectedKey: storedKey, grantScope: pScope },
+        { mode: "grant_remove", expectedKey: storedKey, grantScopes: toRemove },
       );
       if (!res.ok)
         status(
@@ -4790,19 +5127,37 @@ pre{
             ? res.reason
             : "本页已切换模式，无法确认已撤销保存的授权",
         );
-      else status("已取消本课长期自动提交");
+      else
+        status(
+          toRemove.includes("*")
+            ? "已关闭全部课程默认自动提交"
+            : "已取消本课长期自动提交",
+        );
     }
+    syncQuickToggles();
+    return true;
   }
   function save() {
     const prefs = { documentModeVersion: 1 };
-    for (const n of options)
+    for (const n of options) {
+      if (n === "limit") {
+        const raw = Number($("limit").value);
+        prefs.limit =
+          Number.isFinite(raw) && raw >= 1 && raw <= 500
+            ? Math.round(raw)
+            : 30;
+        continue;
+      }
       prefs[n] = $(n).type === "checkbox" ? $(n).checked : $(n).value;
-    if (["auto", "course"].includes(prefs.mode)) prefs.mode = "manual";
+    }
+    if (["auto", "course", "all"].includes(prefs.mode)) prefs.mode = "manual";
+    prefs.defaultAutoSpeed = globalSpeedDefault.autoSpeed;
+    prefs.defaultTargetRate = Number(globalSpeedDefault.targetRate) || 2;
     Promise.resolve(gm.setValue?.("preferences", prefs)).catch(() =>
       status("无法保存偏好"),
     );
   }
-  for (const name of [...options, "key", "limit"]) {
+  for (const name of [...options, "key"]) {
     $(name).oninput = () => {
       if (name === "key") {
         ++importVersion;
@@ -4814,7 +5169,8 @@ pre{
         name !== "recover" &&
         name !== "background" &&
         name !== "notify" &&
-        name !== "theme"
+        name !== "theme" &&
+        name !== "speedGlobal"
       )
         pause("设置已变化，请确认后继续", true);
     };
@@ -4822,9 +5178,122 @@ pre{
       if (name === "mode") await changeMode();
       if (name === "notify") updateNotifyUI();
       if (name === "theme") applyTheme($("theme").value);
+      if (name === "speedGlobal") {
+        globalSpeedDefault = {
+          enabled: $("speedGlobal").checked,
+          autoSpeed: $("autoSpeed").checked,
+          targetRate: $("targetRate").value || "2",
+        };
+        status(
+          globalSpeedDefault.enabled
+            ? "已将当前倍速设置保存为全部课程默认"
+            : "已关闭全部课程默认倍速",
+        );
+      }
+      if (name === "limit") {
+        const n = Number($("limit").value);
+        if (Number.isFinite(n) && n >= 1 && n <= 500) {
+          $("limit").value = String(Math.round(n));
+        }
+      }
       save();
+      syncQuickToggles();
     };
   }
+  $("quickAi").onclick = async () => {
+    if (saving) return status("请等待设置保存完成");
+    const cur = $("mode").value;
+    if (cur === "all" || cur === "course" || cur === "auto") {
+      if (controller) pause("已关闭 AI 自动答题", true);
+      $("mode").value = "manual";
+      await changeMode();
+      save();
+      return;
+    }
+    const info = effectiveKeyInfo();
+    if (!validKey(info.key)) {
+      if ($("settingsPanel")) $("settingsPanel").open = true;
+      if ($("keyManager")) $("keyManager").open = true;
+      $("key")?.focus();
+      return status("请先在「设置 → DeepSeek API 管理」输入并保存密钥，再点亮 AI 答题");
+    }
+    if (controller) pause("正在切换为 AI 自动答题，请确认后继续", true);
+    $("mode").value = "all";
+    await changeMode();
+    save();
+  };
+  $("quickVision").onclick = async () => {
+    if (saving) return status("请等待设置保存完成");
+    const curOn = $("visionEnabled").checked;
+    if (curOn) {
+      await setVisionState(false, { global: false });
+    } else {
+      await setVisionState(true, { global: isIdentityValid() });
+    }
+  };
+  $("quickSpeed").onclick = () => {
+    autoSpeed.checked = !autoSpeed.checked;
+    $("speedGlobal").checked = true;
+    globalSpeedDefault = {
+      enabled: true,
+      autoSpeed: autoSpeed.checked,
+      targetRate: targetRate.value || "2",
+    };
+    editSpeed();
+    save();
+    syncQuickToggles();
+    status(
+      autoSpeed.checked
+        ? "已开启自动倍速（" + targetRate.value + "× · 全部课程默认）"
+        : "已关闭自动倍速（全部课程默认）",
+    );
+  };
+  $("quickAdvance").onclick = () => {
+    $("advance").checked = !$("advance").checked;
+    save();
+    syncQuickToggles();
+    status($("advance").checked ? "已开启自动切换章节" : "已关闭自动切换章节");
+  };
+  $("resetDefaults").onclick = async () => {
+    if (saving) return status("请等待设置保存完成");
+    if (
+      !confirm(
+        "确认将默认设置恢复为初始值（手动作答、关闭识图、关闭倍速 2×、请求上限 30、开启自动播放与切节）？\n已保存的 DeepSeek 密钥不会被删除。",
+      )
+    )
+      return;
+    if (controller) pause("已恢复默认设置，请核对后继续", true);
+    $("play").checked = true;
+    $("advance").checked = true;
+    $("recover").checked = true;
+    $("background").checked = true;
+    $("autoTabs").checked = true;
+    $("deferQuizzes").checked = false;
+    $("readDocs").checked = true;
+    $("readSpeed").value = "bottom";
+    $("model").value = "deepseek-flash";
+    $("limit").value = "30";
+    $("theme").value = "auto";
+    $("notify").checked = false;
+    $("speedGlobal").checked = false;
+    autoSpeed.checked = false;
+    targetRate.value = "2";
+    globalSpeedDefault = { enabled: false, autoSpeed: false, targetRate: "2" };
+    editSpeed();
+    applyTheme("auto");
+    updateNotifyUI();
+    if ($("mode").value !== "manual") {
+      $("mode").value = "manual";
+      await changeMode();
+    }
+    if ($("visionEnabled").checked || $("visionGlobal").checked) {
+      await setVisionState(false, { global: false });
+    }
+    save();
+    syncQuickToggles();
+    status("已恢复默认设置（已保留 DeepSeek 密钥）");
+  };
+  syncQuickToggles();
   updateNotifyUI();
   $("pause").onclick = () => pause("已暂停，点击继续重新检查当前任务", true);
   $("stop").onclick = () => {
@@ -5061,9 +5530,14 @@ pre{
       if (preparedVision) {
         await verifyVisionAuth(startVisionScope, startVisionEpoch);
       }
-      if ($("mode").value === "course" || (!normalizeKey($("key").value) && storedKey))
+      if (
+        $("mode").value === "course" ||
+        $("mode").value === "all" ||
+        (!normalizeKey($("key").value) && storedKey)
+      )
         await verifyStoredAuth({
-          requireCourse: $("mode").value === "course",
+          requireCourse:
+            $("mode").value === "course" || $("mode").value === "all",
           requireStoredKey: !normalizeKey($("key").value),
         });
       if (keyEpoch !== startEpoch || effectiveKey() !== startKey) {
@@ -10070,15 +10544,22 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
     const s = scan();
     refreshDeferredDocs(s);
     const t = nextTask(s, false, activeSkipIds());
+    const pendingLock = parsePendingLock();
+    const matchPending =
+      !!t &&
+      !!pendingLock &&
+      (pendingLock.scoped
+        ? pendingLock.course === s.course &&
+          pendingLock.chapter === s.chapter &&
+          pendingLock.taskId === t.id
+        : true);
     if (
       controller ||
       s.problem ||
-      !run ||
-      run.course !== s.course ||
-      run.chapter !== s.chapter ||
+      (run && (run.course !== s.course || run.chapter !== s.chapter)) ||
       !t?.paper ||
-      !t.paper.innerText.includes("待完成") ||
-      token(t) !== sessionStorage.getItem(pendingSlot) ||
+      t.done ||
+      !matchPending ||
       !one(all(t.paper, S.submit).filter(available))
     )
       return status("未确认原答卷待完成，请检查平台记录");
@@ -10178,7 +10659,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       ? "auto"
       : snapshot
         ? "fill"
-        : ["course", "auto"].includes($("mode").value)
+        : ["all", "course", "auto"].includes($("mode").value)
           ? "auto"
           : $("mode").value;
     const quizStartKey = effectiveKey();
@@ -10209,10 +10690,14 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       if (
         requireCourseFlag ||
         $("mode").value === "course" ||
+        $("mode").value === "all" ||
         (!normalizeKey($("key").value) && storedKey)
       ) {
         await verifyStoredAuth({
-          requireCourse: requireCourseFlag || $("mode").value === "course",
+          requireCourse:
+            requireCourseFlag ||
+            $("mode").value === "course" ||
+            $("mode").value === "all",
           requireStoredKey: !normalizeKey($("key").value),
         });
       }
@@ -10223,7 +10708,9 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       }
     };
     if (!snapshot && !restored && mode !== "manual")
-      await verifyQuizKeyAuth($("mode").value === "course");
+      await verifyQuizKeyAuth(
+        $("mode").value === "course" || $("mode").value === "all",
+      );
     if (mode === "auto" && !restored && !autoAllowed())
       fail("课程已变化，请重新选择测验模式");
     if (mode === "manual") {
@@ -10236,6 +10723,14 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       fail("缺少稳定任务标识，请手动提交");
     if (isPendingOnPage(scan()))
       fail("有未确认的提交记录，请先核对");
+    const forceOverwrite = Boolean(
+      !snapshot && !restored && isRetryOverwriteActive(scan()),
+    );
+    if (forceOverwrite) {
+      retryOverwrite = null;
+      quizCache = null;
+      recordEvent("重试本页：将重新识别全部题目并覆盖已有作答");
+    }
     const rows = snapshot?.original || extract(paper),
       before = selections(rows),
       answers = [];
@@ -10274,10 +10769,15 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         !equal(restored.values, before))
     )
       fail("草稿绑定后题目或答案已变化");
-    if (!restored && rows.some((row, i) => row.editor && before[i]))
+    if (
+      !restored &&
+      !forceOverwrite &&
+      rows.some((row, i) => row.editor && before[i])
+    )
       fail("简答题已有内容，已保留原答案");
     if (
       !restored &&
+      !forceOverwrite &&
       rows.some(
         (row, i) =>
           row.blanks &&
@@ -10384,6 +10884,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
     let activeCache = null;
     if (!snapshot && !restored && run) {
       const cacheValid =
+        !forceOverwrite &&
         quizCache &&
         quizCache.runId === run.runId &&
         quizCache.course === run.course &&
@@ -10417,6 +10918,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         if (
           !snapshot &&
           !restored &&
+          !forceOverwrite &&
           row.blanks &&
           Array.isArray(before[i]) &&
           before[i].length === row.blanks.length &&
@@ -10441,6 +10943,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         if (
           !snapshot &&
           !restored &&
+          !forceOverwrite &&
           !row.blanks &&
           row.hasImages &&
           Array.isArray(before[i]) &&
@@ -10565,7 +11068,7 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
           .filter((id) => ids.includes(id));
         if (
           !(ids.length >= row.min && ids.length <= row.max) ||
-          (before[i].length && !equal(before[i], chosen))
+          (!forceOverwrite && before[i].length && !equal(before[i], chosen))
         )
           fail("第 " + (i + 1) + " 题存在冲突，请人工检查");
         if (activeCache && !cached) {
@@ -10593,35 +11096,62 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       if (preparedImages.size)
         await verifyVisionImagesFresh(preparedImages, quizSignal);
       if (!snapshot && !restored && mode !== "manual")
-        await verifyQuizKeyAuth($("mode").value === "course");
+        await verifyQuizKeyAuth(
+          $("mode").value === "course" || $("mode").value === "all",
+        );
       paper.removeEventListener("change", watch);
       paper.removeEventListener("click", watch);
       for (const [i, row] of rows.entries()) {
         if (row.blanks) {
           verify(before);
           for (const [k, slot] of row.blanks.entries()) {
-            if (!before[i][k]) {
-              writeBlankSlot(slot, answers[i][k]);
-              before[i][k] = answers[i][k];
+            const nextVal = String(answers[i][k] || "").trim();
+            if (forceOverwrite ? before[i][k] !== nextVal : !before[i][k]) {
+              writeBlankSlot(slot, nextVal);
+              before[i][k] = nextVal;
             }
           }
           continue;
         }
         if (row.editor) {
           verify(before);
-          if (!before[i]) writeShort(row.editor, answers[i]);
-          before[i] = answers[i];
+          const nextShort = String(answers[i] || "").trim();
+          if (forceOverwrite ? before[i] !== nextShort : !before[i]) {
+            writeShort(row.editor, nextShort);
+            before[i] = nextShort;
+          }
           continue;
         }
         for (const [j, c] of row.controls.entries()) {
+          const optId = "o" + (j + 1);
+          const selected = isControlSelected(c, row.controlKind);
+          const want = answers[i].includes(optId);
           if (
-            !isControlSelected(c, row.controlKind) &&
-            answers[i].includes("o" + (j + 1))
+            forceOverwrite &&
+            row.q.type === "multiple" &&
+            selected &&
+            !want
           ) {
             verify(before);
             const targetEl = row.clickTargets?.[j] || c;
             targetEl.click();
-            before[i].push("o" + (j + 1));
+            before[i] = before[i].filter((id) => id !== optId);
+            for (let settle = 0; settle < 4; settle++) {
+              const st = readRowSelectionState(row);
+              if (st.ok && equal(st.value, before[i])) break;
+              if (settle < 3) await sleep(80, quizSignal);
+            }
+          } else if (!selected && want) {
+            verify(before);
+            const targetEl = row.clickTargets?.[j] || c;
+            targetEl.click();
+            if (row.q.type === "multiple") {
+              before[i] = row.q.options
+                .map((o) => o.id)
+                .filter((id) => id === optId || before[i].includes(id));
+            } else {
+              before[i] = [optId];
+            }
             // Bounded per-click settle wait when site updates ARIA or hidden form value asynchronously
             for (let settle = 0; settle < 4; settle++) {
               const st = readRowSelectionState(row);
@@ -10676,7 +11206,9 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       const allowed = async () => {
         if (restored) return restored === draft;
         try {
-          await verifyQuizKeyAuth($("mode").value === "course");
+          await verifyQuizKeyAuth(
+            $("mode").value === "course" || $("mode").value === "all",
+          );
           if (hasAnyVisionRow)
             await verifyVisionAuth(quizStartScope, quizStartVisionEpoch);
         } catch {
@@ -10794,25 +11326,44 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
     savedSeconds = 0;
   async function loadSpeed(course) {
     speedCourse = course;
-    autoSpeed.checked = false;
-    targetRate.value = "2";
+    autoSpeed.checked = globalSpeedDefault.enabled
+      ? Boolean(globalSpeedDefault.autoSpeed)
+      : false;
+    targetRate.value = globalSpeedDefault.enabled
+      ? globalSpeedDefault.targetRate || "2"
+      : "2";
+    syncQuickToggles();
     if (!course) return;
     try {
-      const pref = await gm.getValue?.(speedKey(course), {});
+      const pref = await gm.getValue?.(speedKey(course), null);
       if (course !== speedCourse) return;
-      $("audioFollow").checked = !!pref?.audioFollow;
-      $("audioSpeed").checked = !!pref?.audioSpeed;
-      if ([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4, 5].includes(pref?.audioRate))
-        $("audioRate").value = String(pref.audioRate);
-      autoSpeed.checked = pref?.autoSpeed === true;
-      if ([1, 1.25, 1.5, 1.75, 2, 3, 4, 5].includes(pref?.targetRate))
-        targetRate.value = String(pref.targetRate);
+      if (pref && typeof pref === "object" && Object.keys(pref).length > 0) {
+        $("audioFollow").checked = !!pref?.audioFollow;
+        $("audioSpeed").checked = !!pref?.audioSpeed;
+        if (
+          [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4, 5].includes(pref?.audioRate)
+        )
+          $("audioRate").value = String(pref.audioRate);
+        autoSpeed.checked = pref?.autoSpeed === true;
+        if ([1, 1.25, 1.5, 1.75, 2, 3, 4, 5].includes(pref?.targetRate))
+          targetRate.value = String(pref.targetRate);
+      }
+      syncQuickToggles();
     } catch {
       $("speedHint").textContent = "无法读取课程偏好";
     }
   }
   await loadSpeed(scan().course);
   function editSpeed() {
+    if ($("speedGlobal").checked) {
+      globalSpeedDefault = {
+        enabled: true,
+        autoSpeed: autoSpeed.checked,
+        targetRate: targetRate.value || "2",
+      };
+      save();
+    }
+    syncQuickToggles();
     const course = scan().course;
     if (!course || course !== speedCourse) {
       $("speedHint").textContent = "请在当前课程刷新后设置倍速";
@@ -12070,12 +12621,13 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
       buffer = 0,
       documentStep = null,
       quizStarted = false;
-    if ($("mode").value === "course")
+    if ($("mode").value === "course" || $("mode").value === "all")
       await verifyStoredAuth({ requireCourse: true });
     while (true) {
       check(signal);
       const s = scan(),
         now = Date.now();
+      if (retryOverwrite && !isRetryOverwriteActive(s)) retryOverwrite = null;
       for (const d of s.result) {
         if (observed.has(d)) continue;
         observed.add(d);
@@ -12227,7 +12779,8 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         !run.target &&
         (isPendingOnPage(s) ||
           $("mode").value === "auto" ||
-          $("mode").value === "course")
+          $("mode").value === "course" ||
+          $("mode").value === "all")
           ? findFailedQuizDialog(s.result)
           : null;
       if (failedDialog) {
@@ -12371,7 +12924,10 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
         s.tabs && $("autoTabs").checked
           ? nextUnvisitedTab(s.tabs.tabs.length, s.tabs.index, seenWithCurrent)
           : -1;
-      const mediaOnly = $("deferQuizzes").checked && nextLearnTab >= 0;
+      const mediaOnly =
+        $("deferQuizzes").checked &&
+        nextLearnTab >= 0 &&
+        !isRetryOverwriteActive(s);
       if (s.tabs) {
         const expected =
           run.expectQuizTab?.tab === s.tabs.index
@@ -13211,11 +13767,14 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
           }
         } else if (!quizStarted) {
           const autoSubmitMode =
-            $("mode").value === "auto" || $("mode").value === "course";
+            $("mode").value === "auto" ||
+            $("mode").value === "course" ||
+            $("mode").value === "all";
           const skipBefore = autoSubmitMode
             ? detectQuizSkipReason(t.paper, {
                 afterSubmit: false,
                 autoMode: true,
+                allowRetryFailed: isRetryOverwriteActive(s),
               })
             : "";
           if (skipBefore) {
@@ -13294,9 +13853,14 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
     if (!run) {
       if (!s.course || !s.chapter) return pause(s.problem || "请打开章节页");
       if (s.course !== speedCourse) {
-        autoSpeed.checked = false;
-        targetRate.value = "2";
+        autoSpeed.checked = globalSpeedDefault.enabled
+          ? Boolean(globalSpeedDefault.autoSpeed)
+          : false;
+        targetRate.value = globalSpeedDefault.enabled
+          ? globalSpeedDefault.targetRate || "2"
+          : "2";
         speedCourse = s.course;
+        syncQuickToggles();
       }
       run = {
         course: s.course,
@@ -13330,6 +13894,65 @@ z79LjFPKz8MQ8lF/z8uowWa5z9QF+FUMz9aN94B6z9ywelSIz94XUYyhz+HPc39pz+bZ51Vzz+l0B3I6
     });
   }
   $("go").onclick = () => start($("go").textContent === "点此播放", true);
+  $("retryPage").onclick = () => {
+    if (saving) return status("请等待设置保存完成");
+    let s = null;
+    try {
+      s = scan();
+    } catch {}
+    let pagePending = false;
+    try {
+      pagePending = isPendingOnPage(s);
+    } catch {
+      try {
+        pagePending = Boolean(sessionStorage.getItem(pendingSlot));
+      } catch {
+        pagePending = false;
+      }
+    }
+    if (pagePending) {
+      if (
+        !confirm(
+          "本页存在待确认的提交记录。请先核实学习通尚未收卷，再清除本页记录并全部覆盖重做？",
+        )
+      )
+        return;
+    }
+    cancel();
+    try {
+      if (pagePending) sessionStorage.removeItem(pendingSlot);
+      sessionStorage.removeItem(slot);
+    } catch {
+      return pause("无法使用标签页存储");
+    }
+    if (pagePending) $("cancelled").hidden = true;
+    run = null;
+    draft = null;
+    quizCache = null;
+    clearAnswers();
+    clearDocState();
+    savedSeconds = 0;
+    override = null;
+    $("notifyBanner").hidden = true;
+    $("notifyBanner").textContent = "";
+    $("summaryBox").hidden = true;
+    let snap = null;
+    try {
+      snap = scan();
+    } catch {
+      return pause("页面状态异常，请查看诊断");
+    }
+    if (!snap.course || !snap.chapter) {
+      return pause(snap.problem || "请打开章节页");
+    }
+    retryOverwrite = {
+      course: snap.course,
+      chapter: snap.chapter,
+      tab: snap.tabs ? snap.tabs.index : -1,
+    };
+    recordEvent("已重置本页记录，将重新识别并覆盖作答");
+    start(false, true);
+  };
   window.addEventListener("pagehide", cancel);
   window.addEventListener("pageshow", (e) => {
     if (e.persisted && run) pause("页面已恢复，请核对后继续");

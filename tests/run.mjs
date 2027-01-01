@@ -3861,6 +3861,26 @@ try {
     assert.match(await p.locator("#pageScope").textContent(), /当前页：已完成 0\/3/);
     await start();
     await wait("正在播放");
+    // Header controls must stay single-line and 2x2 quick-toggle labels must not truncate
+    const uiCheck = await ev(() => {
+      const r = document.querySelector("#lessonflow-host").shadowRoot;
+      const hdr = r.querySelector("header");
+      const h = (el) => Math.round(el.getBoundingClientRect().height);
+      return {
+        headerOverflow: hdr.scrollWidth > hdr.clientWidth + 1,
+        brandH: h(r.querySelector(".brand b")),
+        pauseH: h(r.getElementById("pause")),
+        foldH: h(r.getElementById("fold")),
+        pillOverflows: [...r.querySelectorAll(".qpill .qlabel")].filter(
+          (el) => el.scrollWidth > el.clientWidth + 1,
+        ).length,
+      };
+    });
+    assert.equal(uiCheck.headerOverflow, false, "header must not overflow horizontally");
+    assert.ok(uiCheck.brandH <= 32, "brand title must not wrap vertically: " + uiCheck.brandH);
+    assert.ok(uiCheck.pauseH <= 34, "pause button must not wrap vertically: " + uiCheck.pauseH);
+    assert.ok(uiCheck.foldH <= 34, "fold button must not wrap vertically: " + uiCheck.foldH);
+    assert.equal(uiCheck.pillOverflows, 0, "quick-toggle pill labels must not truncate");
     // Fold panel while running -> pause button remains visible and pauses playback
     await click("fold");
     assert.equal(await p.locator("#fold").getAttribute("aria-expanded"), "false");
@@ -8892,6 +8912,342 @@ try {
     await wait("完成 ·", 10000);
     assert.equal(await ev(() => sessionStorage.getItem("lessonflow.pending")), null, "workpop fail dialog must clear submit lock");
     assert.deepEqual(await ev(() => trace), ["submit-pop", "popok", "next", "v3", "donev3"]);
+  });
+
+  await test("GlobalDefaults: 1. editable global defaults, 4-pill quick toggles, cross-course persistence, user isolation & reset", async () => {
+    const sharedStore = new Map();
+    const openWithStore = async (query, beforeInject = null) => {
+      await p?.context().close();
+      p = await (await browser.newContext()).newPage();
+      p.setDefaultTimeout(4500);
+      p.on("pageerror", (e) => errors.push(e.message));
+      p.on("dialog", (d) => d.accept());
+      await p.route("**/*", (r) =>
+        r.request().url().startsWith(origin)
+          ? r.fulfill({ contentType: "text/html", body: html })
+          : r.abort(),
+      );
+      await p.goto(origin + "?" + query);
+      await p.evaluate((entries) => {
+        const map = new Map(entries);
+        window.__gdMap = map;
+        GM.getValue = async (k, d) => (map.has(k) ? JSON.parse(JSON.stringify(map.get(k))) : d);
+        GM.setValue = async (k, v) => {
+          map.set(k, JSON.parse(JSON.stringify(v)));
+        };
+        GM.deleteValue = async (k) => {
+          map.delete(k);
+        };
+      }, [...sharedStore.entries()]);
+      if (beforeInject) await beforeInject();
+      await inject();
+      await p.waitForTimeout(80);
+    };
+    const pullStore = async () => {
+      const entries = await ev(() => [...window.__gdMap.entries()]);
+      sharedStore.clear();
+      for (const [k, v] of entries) sharedStore.set(k, v);
+    };
+
+    // 1a. Quick AI without key opens settings and stays OFF; after saving key, quick toggles light up and persist
+    await openWithStore("quiz&cpi=gd1&clazzid=class1");
+    assert.equal(await p.locator("#quickAi").getAttribute("data-on"), "false", "1a init quickAi");
+    assert.equal(await p.locator("#quickVision").getAttribute("data-on"), "false", "1a init quickVision");
+    assert.equal(await p.locator("#quickSpeed").getAttribute("data-on"), "false", "1a init quickSpeed");
+    assert.equal(await p.locator("#quickAdvance").getAttribute("data-on"), "true", "1a init quickAdvance");
+    await click("quickAi");
+    await wait("请先在");
+    assert.equal(await p.locator("#quickAi").getAttribute("data-on"), "false", "1a no-key quickAi");
+    assert.equal(await p.locator("#settingsPanel").evaluate((el) => el.open), true, "1a settings opened");
+
+    await p.locator("#key").fill("sk-global-default-111122223333");
+    await click("saveKey");
+    await wait("密钥已保存");
+    await click("quickAi");
+    await wait("全部课程默认 AI 自动答题");
+    assert.equal(await p.locator("#quickAi").getAttribute("data-on"), "true", "1a quickAi on");
+    assert.equal(await p.locator("#mode").inputValue(), "all", "1a mode all");
+
+    await click("quickVision");
+    await wait("全部课程默认图片题识别");
+    assert.equal(await p.locator("#quickVision").getAttribute("data-on"), "true", "1a quickVision on");
+    assert.equal(await p.locator("#visionEnabled").isChecked(), true, "1a visionEnabled");
+    assert.equal(await p.locator("#visionGlobal").isChecked(), true, "1a visionGlobal");
+
+    await p.locator("#targetRate").selectOption("1.5");
+    await click("quickSpeed");
+    assert.equal(await p.locator("#quickSpeed").getAttribute("data-on"), "true", "1a quickSpeed on");
+    assert.match(await p.locator("#quickSpeed").textContent(), /1\.5×/);
+
+    await p.locator("#limit").fill("180");
+    await p.locator("#limit").dispatchEvent("change");
+    await p.waitForTimeout(100);
+    await pullStore();
+
+    // 1b. Open a BRAND-NEW course (c2 / class9) as SAME user (gd1): all editable global defaults persist & work!
+    await openWithStore("quiz&cpi=gd1&clazzid=class9", async () => {
+      await ev(() => {
+        document.querySelector("#courseId").value = "c2";
+        document.querySelector("[data-chapter-id=b]").remove();
+      });
+    });
+    assert.equal(await p.locator("#quickAi").getAttribute("data-on"), "true", "1b quickAi persisted");
+    assert.equal(await p.locator("#mode").inputValue(), "all", "1b mode all");
+    assert.equal(await p.locator("#quickVision").getAttribute("data-on"), "true", "1b quickVision persisted");
+    assert.equal(await p.locator("#visionEnabled").isChecked(), true, "1b visionEnabled persisted");
+    assert.equal(await p.locator("#visionGlobal").isChecked(), true, "1b visionGlobal persisted");
+    assert.equal(await p.locator("#quickSpeed").getAttribute("data-on"), "true", "1b quickSpeed persisted");
+    assert.equal(await p.locator("#autoSpeed").isChecked(), true, "1b autoSpeed persisted");
+    assert.equal(await p.locator("#targetRate").inputValue(), "1.5", "1b targetRate persisted");
+    assert.equal(await p.locator("#limit").inputValue(), "180", "1b limit persisted");
+    await click("go");
+    await wait("完成 ·", 10000);
+    assert.ok(await ev(() => trace.includes("submit")), "global default auto-submit must work on brand-new course c2");
+
+    // 1c. Different user (gd2) on c2 must NOT inherit gd1's AI auto-submit or vision grants
+    await openWithStore("quiz&cpi=gd2&clazzid=class9", async () => {
+      await ev(() => {
+        document.querySelector("#courseId").value = "c2";
+      });
+    });
+    assert.equal(await p.locator("#quickAi").getAttribute("data-on"), "false");
+    assert.equal(await p.locator("#mode").inputValue(), "manual");
+    assert.equal(await p.locator("#quickVision").getAttribute("data-on"), "false");
+    assert.equal(await p.locator("#visionEnabled").isChecked(), false);
+
+    // 1d. User can freely toggle off and resetDefaults restores defaults WITHOUT deleting saved key
+    await openWithStore("quiz&cpi=gd1&clazzid=class9", async () => {
+      await ev(() => {
+        document.querySelector("#courseId").value = "c2";
+      });
+    });
+    await p.locator("summary").first().click();
+    await click("resetDefaults");
+    await wait("已恢复默认设置");
+    assert.equal(await p.locator("#quickAi").getAttribute("data-on"), "false");
+    assert.equal(await p.locator("#quickVision").getAttribute("data-on"), "false");
+    assert.equal(await p.locator("#quickSpeed").getAttribute("data-on"), "false");
+    assert.equal(await p.locator("#mode").inputValue(), "manual");
+    assert.equal(await p.locator("#limit").inputValue(), "30");
+    assert.match(await p.locator("#kmMasked").textContent(), /sk-/, "resetDefaults must preserve saved API key");
+  });
+
+  await test("RetryPage: 1. retry button clears page lock/state, preserves key & prefs, force-overwrites all question types, retries failed quiz & fixes #cancelled outer-card check", async () => {
+    // 1a. Stuck on page-scoped pending submit lock -> cancel confirm keeps lock -> accept confirm clears lock, re-answers & submits, preserves saved key & prefs
+    await open("quiz&cpi=rp1&clazzid=class1");
+    await ev(() => {
+      const map = new Map();
+      GM.getValue = async (k, d) =>
+        map.has(k) ? JSON.parse(JSON.stringify(map.get(k))) : d;
+      GM.setValue = async (k, v) => {
+        map.set(k, JSON.parse(JSON.stringify(v)));
+      };
+      GM.deleteValue = async (k) => {
+        map.delete(k);
+      };
+    });
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-retry-persist-111122223333");
+    await click("saveKey");
+    await wait("密钥已保存");
+    await click("quickAi");
+    await wait("全部课程默认 AI 自动答题");
+    await p.locator("#limit").fill("120");
+    await p.locator("#limit").dispatchEvent("change");
+    await p.waitForTimeout(80);
+    await ev(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      sessionStorage.setItem(
+        "lessonflow.pending",
+        JSON.stringify(["c1", "a", "practice"]),
+      );
+      sessionStorage.setItem(
+        "lessonflow.run",
+        JSON.stringify({
+          course: "c1",
+          chapter: "a",
+          runId: "old-run",
+          phase: "submitted",
+          updated: Date.now() - 40000,
+        }),
+      );
+    });
+    // First dismiss confirm: lock must remain untouched
+    p.removeAllListeners("dialog");
+    let dialogMsgs = [];
+    p.on("dialog", async (d) => {
+      dialogMsgs.push(d.message());
+      await d.dismiss();
+    });
+    await click("retryPage");
+    await p.waitForTimeout(120);
+    assert.equal(dialogMsgs.length, 1, "1a pending lock must ask confirmation");
+    assert.match(dialogMsgs[0], /待确认的提交记录/);
+    assert.notEqual(
+      await ev(() => sessionStorage.getItem("lessonflow.pending")),
+      null,
+      "1a dismissing confirm must keep submit lock",
+    );
+
+    // Now accept confirm: clears lock, re-answers and submits, preserves key & preferences
+    p.removeAllListeners("dialog");
+    p.on("dialog", (d) => d.accept());
+    await click("retryPage");
+    await wait("完成 ·", 10000);
+    assert.ok(await ev(() => trace.includes("submit")), "1a retry must re-answer and submit");
+    assert.equal(await p.locator("#mode").inputValue(), "all", "1a mode must remain preserved");
+    assert.equal(await p.locator("#limit").inputValue(), "120", "1a limit must remain preserved");
+    assert.match(await p.locator("#kmMasked").textContent(), /sk-/, "1a saved key must remain preserved");
+
+    // 1b. Pre-filled page (single + multiple + blank + short) -> #retryPage (no lock, no confirm) -> force-overwrites ALL 4 answers
+    await open("quiz&cpi=rp2&clazzid=class1");
+    let confirmFired1b = false;
+    p.removeAllListeners("dialog");
+    p.on("dialog", async (d) => {
+      confirmFired1b = true;
+      await d.accept();
+    });
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.innerHTML =
+        '<div class="ans-job" id="rp2q"><form class="chapter-practice" data-total="4">' +
+        '<div class="TiMu"><h3>1【单选题】单选覆盖</h3>' +
+        '<label><input type="radio" name="r1" value="A" checked>旧A</label>' +
+        '<label><input type="radio" name="r1" value="B">新B</label></div>' +
+        '<div class="TiMu"><h3>2【多选题】多选覆盖</h3>' +
+        '<label><input type="checkbox" name="m1" value="A" checked>旧A</label>' +
+        '<label><input type="checkbox" name="m1" value="B" checked>留B</label>' +
+        '<label><input type="checkbox" name="m1" value="C">新C</label></div>' +
+        '<div class="TiMu newTiMu"><div class="Zy_TItle">3【填空题】填空覆盖</div>' +
+        '<div class="blankItemDiv"><span class="tiankong">第1空：</span><input type="text" name="answerEditor91" value="旧填空"></div>' +
+        '<input type="hidden" name="tiankongsize9" value="1"></div>' +
+        '<div class="TiMu"><h3>4【简答题】简答覆盖</h3>' +
+        '<div class="short-editor" contenteditable="true" id="shortEd"><p>旧简答</p></div></div>' +
+        '<button type="submit" id="subRp2">提交</button></form></div>';
+      window.__rp2Result = null;
+      document.getElementById("subRp2").onclick = (e) => {
+        e.preventDefault();
+        window.__rp2Result = {
+          single: [...document.querySelectorAll('input[name="r1"]')].map((x) => x.checked),
+          multi: [...document.querySelectorAll('input[name="m1"]')].map((x) => x.checked),
+          blank: document.querySelector('input[name="answerEditor91"]').value,
+          short: document.getElementById("shortEd").innerText.trim(),
+        };
+        document.getElementById("rp2q").classList.add("ans-job-finished");
+      };
+      let call = 0;
+      GM.xmlHttpRequest = (o) => {
+        const body = JSON.parse(o.data);
+        const prompt = typeof body.messages[1].content === "string" ? body.messages[1].content : "";
+        let ans;
+        if (prompt.includes("单选覆盖")) ans = { id: "q1", selected: ["o2"], uncertain: false };
+        else if (prompt.includes("多选覆盖")) ans = { id: "q2", selected: ["o2", "o3"], uncertain: false };
+        else if (prompt.includes("填空覆盖")) ans = { id: "q3", blanks: ["新填空"], uncertain: false };
+        else ans = { id: "q4", answer: "新简答", uncertain: false };
+        call++;
+        setTimeout(
+          () =>
+            o.onload({
+              status: 200,
+              responseText: JSON.stringify({
+                choices: [{ finish_reason: "stop", message: { content: JSON.stringify(ans) } }],
+              }),
+            }),
+          10,
+        );
+        return { abort() {} };
+      };
+      window.__rp2Calls = () => call;
+    });
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-retry-overwrite-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    confirmFired1b = false;
+    await click("retryPage");
+    await wait("完成 ·", 10000);
+    assert.equal(confirmFired1b, false, "1b without pending lock must not prompt confirm");
+    assert.equal(await ev(() => window.__rp2Calls()), 4, "1b all 4 questions must be re-queried");
+    assert.deepEqual(await ev(() => window.__rp2Result), {
+      single: [false, true],
+      multi: [false, true, true],
+      blank: "新填空",
+      short: "新简答",
+    });
+
+    // 1c. Retry is strictly one-shot: normal #go on a pre-filled conflicting choice still refuses
+    await open("quiz&cpi=rp3&clazzid=class1");
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.querySelector('input[name="q1"]')?.click();
+      window.answer = { selected: ["o2"], uncertain: false };
+    });
+    await start("auto");
+    await wait("存在冲突", 6000);
+
+    // 1d. #cancelled unlocks when 待完成 is on outer card (outside t.paper), and refuses if t.done is true
+    await p?.context().close();
+    p = await (await browser.newContext()).newPage();
+    p.setDefaultTimeout(4500);
+    p.on("pageerror", (e) => errors.push(e.message));
+    p.on("dialog", (d) => d.accept());
+    await p.route("**/*", (r) =>
+      r.request().url().startsWith(origin)
+        ? r.fulfill({ contentType: "text/html", body: html })
+        : r.abort(),
+    );
+    await p.goto(origin + "?quiz&cpi=rp4&clazzid=class1");
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      const job = area.querySelector(".ans-job");
+      const outer = document.createElement("div");
+      outer.textContent = "待完成";
+      job.prepend(outer);
+      sessionStorage.setItem(
+        "lessonflow.pending",
+        JSON.stringify(["c1", "a", "practice"]),
+      );
+    });
+    await inject();
+    assert.equal(await p.locator("#cancelled").isVisible(), true, "1d #cancelled must be visible on pending lock");
+    await click("cancelled");
+    await wait("已解除本卷提交锁", 5000);
+    assert.equal(await ev(() => sessionStorage.getItem("lessonflow.pending")), null, "1d outer-card 待完成 must unlock");
+
+    // 1d-neg: if task is already done, #cancelled must refuse
+    await p.evaluate(() => {
+      area.querySelector(".ans-job").classList.add("ans-job-finished");
+      sessionStorage.setItem("lessonflow.pending", JSON.stringify(["c1", "a", "practice"]));
+    });
+    await click("go");
+    await wait("完成 ·", 5000).catch(() => {});
+    await p.evaluate(() => {
+      sessionStorage.setItem("lessonflow.pending", JSON.stringify(["c1", "a", "practice"]));
+    });
+    await p.reload();
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.querySelector(".ans-job").classList.add("ans-job-finished");
+      sessionStorage.setItem("lessonflow.pending", JSON.stringify(["c1", "a", "practice"]));
+    });
+    await inject();
+    assert.equal(await p.locator("#cancelled").isVisible(), true, "1d-neg #cancelled visible with pending lock");
+    await click("cancelled");
+    await wait("未确认原答卷待完成", 5000);
+    assert.notEqual(await ev(() => sessionStorage.getItem("lessonflow.pending")), null, "1d done task must not unlock");
+
+    // 1e. Clicking #retryPage on a quiz showing 未达到及格线，请重做 (with valid submit button) retries instead of skipping
+    await open("quiz&cpi=rp5&clazzid=class1");
+    await p.evaluate(() => {
+      document.querySelector("[data-chapter-id=b]").remove();
+      area.insertAdjacentHTML("afterbegin", '<div class="work-status">未达到及格线，请重做</div>');
+      area.querySelector('input[name="q1"]')?.click();
+    });
+    await p.locator("summary").first().click();
+    await p.locator("#key").fill("sk-retry-failed-111122223333");
+    await p.locator("#mode").selectOption("auto");
+    await click("retryPage");
+    await wait("完成 ·", 10000);
+    assert.ok(await ev(() => trace.includes("submit")), "1e retryPage must retry failed quiz instead of skipping");
   });
 } finally {
   await browser.close();
